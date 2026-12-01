@@ -482,6 +482,8 @@ export const useAuthStore = create((set, get) => ({
   // 🚪 Cerrar Sesión (Destruye datos efímeros para siempre)
   logout: async () => {
     localStorage.removeItem('mjm_mock_session');
+    localStorage.removeItem('mjm_demo_unlocked');
+    sessionStorage.removeItem('mjm_demo_unlocked');
 
     // 🧹 Limpiar y cancelar todas las suscripciones activas a Firestore
     try {

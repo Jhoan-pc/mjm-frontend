@@ -142,6 +142,24 @@ interface ComprobacionPlanta {
 }
 ```
 
+### 3.4 Entidad: Lead de Demo Sandbox (`leads_demo/{id}`)
+Registro comercial capturado cuando un visitante del Modo Sandbox desbloquea el análisis de demostración en `/dashboard/ia-lab`:
+```typescript
+interface LeadDemoSandbox {
+  id?: string;
+  nombre: string;
+  empresa: string;
+  email: string;
+  whatsapp: string;
+  instrumento: string;              // Instrumento del dictamen de muestra
+  certificadoNombre: string;        // Nombre del PDF cargado en la demo
+  veredicto: 'Conforme' | 'No Conforme' | 'Zona de Duda';
+  fecha: string;                    // ISO Date
+  timestamp: any;                   // serverTimestamp()
+}
+```
+> **Degradación elegante:** Si la escritura en `leads_demo` falla por reglas de red o permisos en entorno efímero, el flujo desbloquea la vista de demostración localmente en `sessionStorage` sin bloquear la experiencia del visitante.
+
 ---
 
 ## 4. Módulos del Sistema & Criterios de Aceptación (Gherkin)
@@ -178,13 +196,34 @@ interface ComprobacionPlanta {
 
 ### 4.3 Módulo: Laboratorio de Verificación IA (Gemini Multimodal)
 - **Descripción:** Análisis automatizado de certificados de calibración en formato PDF contra ISO/IEC 17025:2017 y JCGM 106.
-- **Criterio de Aceptación 1 (Extracción & Dictamen):**
-  - *Given* un archivo PDF cargado en `/dashboard/ia-lab`.
-  - *When* se envía a `geminiMetrologyService.js` con el modelo `gemini-3.6-flash`.
-  - *Then* la respuesta debe estructurar:
+- **Regla Canónica de Identidad (`isDemo`):**
+  ```ts
+  const isDemo = Boolean(
+    isDemoMode ||
+    (!isSuperAdmin && (
+      user?.rol === 'demo' ||
+      user?.id === 'sandbox-guest-001' ||
+      user?.id === 'sandbox-dev-001' ||
+      tenant?.id === 'sandboxdemo'
+    ))
+  );
+  ```
+  > Los usuarios autenticados reales (`isSuperAdmin`, incluido el tenant por defecto `deltapruebas-sandbox`, y los clientes industriales) **NUNCA** entran en Modo Demo y siempre ejecutan el motor real de Google Gemini.
+- **Criterio de Aceptación 1 (Extracción & Dictamen Real — `!isDemo`):**
+  - *Given* un usuario autenticado real (`!isDemo`) con un archivo PDF cargado en `/dashboard/ia-lab`.
+  - *When* se envía a `geminiMetrologyService.js` con el modelo `gemini-3.6-flash` (o fallback).
+  - *Then* la respuesta debe estructurar sin paywall esmerilado:
     1. Laboratorio emisor y acreditación ONAC / trazabilidad INM.
     2. Puntos de calibración con incertidumbre expandida ($U, k=2$).
     3. Dictamen de cumplimiento contra el EMP del cliente aplicando regla de decisión (banda de guardia).
+- **Criterio de Aceptación 2 (Modo Sandbox Público — FinOps `$0` y Vidrio Esmerilado Premium — `isDemo`):**
+  - *Given* un visitante en Modo Sandbox/Demo (`isDemo === true`) que carga un archivo PDF en `/dashboard/ia-lab`.
+  - *When* inicia el análisis del certificado.
+  - *Then* el sistema realiza **0 llamadas** a `geminiMetrologyService.js` (`$0` consumo de API), simula el escaneo (~1500 ms), genera un payload metrológico mock realista ISO 10012 (valores numéricos puros sin unidad ni `±`), cubre `<ISOComparator isDemo={true} />` con el vidrio esmerilado posicionado como **Recurso Premium**, persiste `mjm_demo_unlocked` únicamente en `sessionStorage` (limpiado en `logout()`) y, al desbloquear mediante `leads_demo`, etiqueta el dictamen explícitamente como `Datos de Demostración (ISO 10012)` en lugar de `Motor Gemini 3.6` sin escribir en el inventario real ni en Firebase Storage.
+- **Criterio de Aceptación 3 (Sanitización Numérica en `ISOComparator`):**
+  - *Given* valores de error, incertidumbre o tolerancia que incluyan signo `±` o unidades embebidas (ej. `"-6.0 % HR"`, `"±5.0 % HR"`).
+  - *When* `ISOComparator` calcula la Banda de Guarda y renderiza las métricas/tabla.
+  - *Then* extrae el valor numérico finito sin producir `NaN` y concatena la unidad una sola vez (prohibido `% HR % HR` o `± ±5.0`).
 
 ### 4.4 Módulo: Hoja de Vida Imprimible
 - **Ruta Dedicada:** `/dashboard/inventario/imprimir/:id` (Renderizada fuera del `DashboardLayout` para garantizar compatibilidad estricta con hojas de estilo `@media print` en tamaño carta sin barras de scroll).
@@ -207,3 +246,4 @@ interface ComprobacionPlanta {
 - [x] **Tarea 1.4 (Completada):** Limpieza del archivo huérfano `src/store/inventoryStore.js-tmp.txt` y consolidación de cambios en Git.
 - [x] **Tarea 1.5 (Completada):** Corrección de contraste y accesibilidad visual WCAG en modal de detalle (`Inventario.jsx`): Badge de código de activo (`#0B1326` con texto `#f7931b`) y botón de acción principal `Ver Expediente Completo` (`bg-mjm-navy text-white`).
 - [x] **Tarea 1.6 (Completada):** Reactivación y rediseño del Tablero Kanban Operativo (`/dashboard/kanban`) con barra flotante de filtros, operabilidad táctil y Drag & Drop, y reorganización semántica del Sidebar en 4 categorías de flujo de valor metrológico.
+- [x] **Tarea 1.7 (Completada):** Blindaje FinOps del Modo Sandbox (`isDemo`) en `IAVerificationLab.jsx` (0 llamadas a Gemini con mock ISO 10012 + vidrio esmerilado Recurso Premium + `sessionStorage`), preservación de Gemini real para SuperAdmin/clientes, y sanitización numérica en `ISOComparator` para erradicar unidades duplicadas y `NaN` en Banda de Guarda.

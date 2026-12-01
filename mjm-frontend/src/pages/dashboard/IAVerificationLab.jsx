@@ -29,6 +29,62 @@ import { storage } from '../../config/firebase';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { analyzeMetrologyCertificateWithGemini } from '../../services/geminiMetrologyService';
 
+/**
+ * Extrae el primer valor numérico con signo desde strings con unidades o '±' (ej. "-6.0 % HR", "±5.0 % HR").
+ */
+const parseMetricNumber = (val) => {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  if (val === null || val === undefined) return 0;
+  const match = String(val).replace(/,/g, '.').match(/[-+]?\d+(?:\.\d+)?/);
+  if (!match) return 0;
+  const parsed = parseFloat(match[0]);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+/**
+ * Formatea una magnitud metrológica asegurando una sola unidad y sin '±' duplicado.
+ */
+const formatMetricValue = (val, unit, { showPlusMinus = false, absolute = false } = {}) => {
+  const num = parseMetricNumber(val);
+  const displayNum = absolute || showPlusMinus ? Math.abs(num) : num;
+  const prefix = showPlusMinus ? '± ' : '';
+  const unitSuffix = unit ? ` ${unit}` : '';
+  return `${prefix}${displayNum}${unitSuffix}`;
+};
+
+/**
+ * Genera un dictamen metrológico mock realista ISO 10012 para el Modo Sandbox ($0 consumo Gemini).
+ */
+const buildDemoMockResult = (fileName = 'Certificado_Muestra.pdf') => ({
+  instrumento: 'Calibrador Pie de Rey Digital',
+  marca: 'Mitutoyo',
+  modelo: 'CD-6" ASX (Muestra Sandbox)',
+  serie: 'DEMO-MJM-2026',
+  rango: '0 - 150 mm',
+  resolucion: '0.01 mm',
+  unidad: 'mm',
+  laboratorio: 'Laboratorio Metrológico Acreditado (Muestra)',
+  laboratorio_tipo: 'Acreditado ONAC / Trazable INM',
+  certificado_numero: fileName.replace(/\.pdf$/i, '') || 'MJM-DEMO-001',
+  fecha_calibracion: new Date().toISOString().split('T')[0],
+  calibrationDate: new Date().toISOString().split('T')[0],
+  patron: 'Bloques Patrón Longitudinales Grado 0 (Trazables INM)',
+  error_maximo: '0.015',
+  incertidumbre: '0.008',
+  norma_referencia: 'ISO/IEC 17025:2017 & JCGM 106:2012 (Vista Demo)',
+  criterio_tipo: 'emp',
+  criterio_valor: '0.05',
+  veredicto: 'Conforme',
+  riesgo: 'Vista previa de demostración: el error máximo más la incertidumbre expandida cumplen dentro de la banda de guarda ISO 10012.',
+  dictamen_parrafo: `Vista de demostración para "${fileName}": bajo la regla de decisión con banda de guarda (JCGM 106:2012), la desviación acumulada (|0.015| + 0.008 = 0.023 mm) permanece por debajo del EMP admisible (± 0.05 mm). En la versión licenciada, el motor de IA extrae y audita los puntos reales de su certificado PDF.`,
+  aptitud_de_uso: 'Apto para uso (Datos de Demostración)',
+  puntos: [
+    { nominal: '25.00', patron: '25.000', instrumento: '25.01', error: '0.010', incertidumbre: '0.006' },
+    { nominal: '75.00', patron: '75.000', instrumento: '75.01', error: '0.010', incertidumbre: '0.007' },
+    { nominal: '150.00', patron: '150.000', instrumento: '150.015', error: '0.015', incertidumbre: '0.008' }
+  ]
+});
+
 // --- SUB-COMPONENTE: COMPARADOR ISO & DICTAMEN TÉCNICO DE LA IA ---
 const ISOComparator = ({ 
   error, 
@@ -40,13 +96,14 @@ const ISOComparator = ({
   dictamen_parrafo, 
   norma_referencia, 
   aptitud_de_uso, 
-  puntos 
+  puntos,
+  isDemo = false
 }) => {
   const isAprobado = veredicto === 'Conforme' || veredicto === 'Aprobado';
   const isDuda = veredicto === 'Zona de Duda' || veredicto?.toLowerCase().includes('duda');
-  const numError = parseFloat(error) || 0;
-  const numUncertainty = parseFloat(uncertainty) || 0;
-  const numTol = parseFloat(tolerance) || 0;
+  const numError = parseMetricNumber(error);
+  const numUncertainty = Math.abs(parseMetricNumber(uncertainty));
+  const numTol = Math.abs(parseMetricNumber(tolerance));
   const totalDeviation = (Math.abs(numError) + numUncertainty).toFixed(4);
 
   return (
@@ -63,14 +120,15 @@ const ISOComparator = ({
             </p>
           )}
         </div>
-        <span className={`px-4 py-1.5 rounded-full text-[11px] font-black uppercase tracking-widest text-center self-start sm:self-auto shadow-sm ${
+        <span className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[11px] font-black uppercase tracking-widest text-center self-start sm:self-auto shadow-sm ${
           isAprobado 
             ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30' 
             : isDuda
             ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30'
             : 'bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/30'
         }`}>
-          {isAprobado ? '✅ APROBADO (CONFORME)' : isDuda ? '⚠️ ZONA DE DUDA (GUARD BAND)' : '❌ REPROBADO (NO CONFORME)'}
+          {isAprobado ? <CheckCircle size={13} /> : isDuda ? <AlertCircle size={13} /> : <X size={13} />}
+          <span>{isAprobado ? 'APROBADO (CONFORME)' : isDuda ? 'ZONA DE DUDA (GUARD BAND)' : 'REPROBADO (NO CONFORME)'}</span>
         </span>
       </div>
       
@@ -78,17 +136,17 @@ const ISOComparator = ({
       <div className="grid grid-cols-3 gap-4 sm:gap-6 text-center">
         <div className="p-3 rounded-xl bg-[var(--surface-alt)]/60 border border-[var(--outline-color)]/10 space-y-1">
           <p className="text-[9px] text-[var(--text-muted)] font-black uppercase tracking-widest opacity-70">Error Máx. Encontrado</p>
-          <p className="text-base sm:text-lg font-black text-[var(--text-main)] font-mono">{error} {unit}</p>
+          <p className="text-base sm:text-lg font-black text-[var(--text-main)] font-mono">{formatMetricValue(error, unit)}</p>
         </div>
         
         <div className="p-3 rounded-xl bg-[var(--surface-alt)]/60 border border-[var(--outline-color)]/10 space-y-1">
           <p className="text-[9px] text-[var(--text-muted)] font-black uppercase tracking-widest opacity-70">Incertidumbre Máx. (U)</p>
-          <p className="text-base sm:text-lg font-black text-[var(--text-muted)] font-mono">± {uncertainty} {unit}</p>
+          <p className="text-base sm:text-lg font-black text-[var(--text-muted)] font-mono">{formatMetricValue(uncertainty, unit, { showPlusMinus: true })}</p>
         </div>
 
         <div className="p-3 rounded-xl bg-[var(--surface-alt)]/60 border border-[var(--outline-color)]/10 space-y-1">
           <p className="text-[9px] text-[var(--text-muted)] font-black uppercase tracking-widest opacity-70">Tolerancia Límite (EMP)</p>
-          <p className="text-base sm:text-lg font-black text-[var(--text-main)] font-mono">± {tolerance} {unit}</p>
+          <p className="text-base sm:text-lg font-black text-[var(--text-main)] font-mono">{formatMetricValue(tolerance, unit, { showPlusMinus: true })}</p>
         </div>
       </div>
 
@@ -108,7 +166,7 @@ const ISOComparator = ({
             </span>
           </div>
           <span className="text-[9px] font-mono uppercase px-2 py-0.5 rounded bg-black/5 dark:bg-white/10 text-[var(--text-muted)] font-bold">
-            Motor Gemini 3.6
+            {isDemo ? 'Datos de Demostración (ISO 10012)' : 'Motor Gemini 3.6'}
           </span>
         </div>
 
@@ -148,20 +206,20 @@ const ISOComparator = ({
             </thead>
             <tbody className="divide-y divide-[var(--outline-color)]/20 font-medium text-[var(--text-main)]">
               {puntos.map((p, i) => {
-                const errVal = Math.abs(parseFloat(p.error) || 0);
-                const uncVal = parseFloat(p.incertidumbre) || 0;
+                const errVal = Math.abs(parseMetricNumber(p.error));
+                const uncVal = Math.abs(parseMetricNumber(p.incertidumbre));
                 const tolVal = numTol || 0.001;
                 const isPointCompliant = (errVal + uncVal) <= tolVal;
                 
                 return (
                   <tr key={i} className={`hover:bg-[var(--surface-alt)]/50 ${!isPointCompliant ? 'bg-red-500/5' : ''}`}>
-                    <td className="p-3 font-mono">{p.nominal} {unit}</td>
-                    <td className="p-3 font-mono">{p.patron} {unit}</td>
-                    <td className="p-3 font-mono">{p.instrumento} {unit}</td>
+                    <td className="p-3 font-mono">{formatMetricValue(p.nominal, unit)}</td>
+                    <td className="p-3 font-mono">{formatMetricValue(p.patron, unit)}</td>
+                    <td className="p-3 font-mono">{formatMetricValue(p.instrumento, unit)}</td>
                     <td className={`p-3 text-right font-mono font-bold ${errVal > tolVal ? 'text-red-500' : ''}`}>
-                      {p.error} {unit}
+                      {formatMetricValue(p.error, unit)}
                     </td>
-                    <td className="p-3 text-right font-mono text-[var(--text-muted)]">± {p.incertidumbre} {unit}</td>
+                    <td className="p-3 text-right font-mono text-[var(--text-muted)]">{formatMetricValue(p.incertidumbre, unit, { showPlusMinus: true })}</td>
                     <td className="p-3 text-center">
                       <span className={`px-2 py-0.5 rounded text-[8px] font-black uppercase tracking-wider ${
                         isPointCompliant 
@@ -183,9 +241,9 @@ const ISOComparator = ({
       <div className="bg-[var(--surface-alt)] p-4 rounded-xl border border-[var(--outline-color)]/20 space-y-2 text-left">
         <p className="text-[9px] text-[var(--text-muted)] font-black uppercase tracking-widest opacity-60">Análisis Matemático de Incertidumbre Combinada (JCGM 106:2012)</p>
         <p className="text-xs font-semibold text-[var(--text-main)] leading-relaxed">
-          {error} (Error) + {uncertainty} (Incertidumbre) = <span className="font-bold">{totalDeviation} {unit}</span> de Desviación Acumulada.
+          {formatMetricValue(numError, unit)} (Error) + {formatMetricValue(numUncertainty, unit)} (Incertidumbre) = <span className="font-bold">{totalDeviation} {unit}</span> de Desviación Acumulada.
           <br />
-          Criterio con Banda de Guarda: <span className="font-bold">{totalDeviation} {unit} {Number(totalDeviation) <= numTol ? '≤' : '>'} {tolerance} {unit}</span>
+          Criterio con Banda de Guarda: <span className="font-bold">{totalDeviation} {unit} {Number(totalDeviation) <= numTol ? '≤' : '>'} {numTol} {unit}</span>
         </p>
       </div>
     </div>
@@ -193,8 +251,16 @@ const ISOComparator = ({
 };
 
 export default function IAVerificationLab() {
-  const { tenant, user, isDemoMode } = useAuthStore();
-  const isDemo = isDemoMode || user?.id === 'sandbox-dev-001';
+  const { tenant, user, isDemoMode, isSuperAdmin } = useAuthStore();
+  const isDemo = Boolean(
+    isDemoMode ||
+    (!isSuperAdmin && (
+      user?.rol === 'demo' ||
+      user?.id === 'sandbox-guest-001' ||
+      user?.id === 'sandbox-dev-001' ||
+      tenant?.id === 'sandboxdemo'
+    ))
+  );
   const { instruments, addInstrument, updateInstrument, addActivity, loadInstruments } = useInventoryStore();
   const [status, setStatus] = useState('idle'); // idle, scanning, verified
   const [selectedFile, setSelectedFile] = useState(null);
@@ -212,10 +278,18 @@ export default function IAVerificationLab() {
   const [leadSubmittedSuccess, setLeadSubmittedSuccess] = useState(false);
 
   React.useEffect(() => {
-    if (localStorage.getItem('mjm_demo_unlocked') === 'true') {
+    if (sessionStorage.getItem('mjm_demo_unlocked') === 'true') {
       setIsUnlocked(true);
     }
   }, []);
+
+  React.useEffect(() => {
+    return () => {
+      if (pdfUrl) {
+        URL.revokeObjectURL(pdfUrl);
+      }
+    };
+  }, [pdfUrl]);
 
   React.useEffect(() => {
     if (tenant?.id) {
@@ -235,13 +309,24 @@ export default function IAVerificationLab() {
       return;
     }
 
+    if (pdfUrl) {
+      URL.revokeObjectURL(pdfUrl);
+    }
     setSelectedFile(file);
     setPdfUrl(URL.createObjectURL(file));
     setStatus('scanning');
     setAnalysisError(null);
     
     try {
-      // Llamada al motor real de IA de Google Gemini 3.6 Flash
+      if (isDemo) {
+        // Modo Sandbox Público (Opción A): FinOps $0 — sin llamadas a Gemini API
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        setParsedData(buildDemoMockResult(file.name));
+        setStatus('verified');
+        return;
+      }
+
+      // Llamada al motor real de IA de Google Gemini 3.6 Flash para usuarios licenciados / SuperAdmin
       const realData = await analyzeMetrologyCertificateWithGemini(file);
       setParsedData(realData);
       setStatus('verified');
@@ -285,13 +370,13 @@ export default function IAVerificationLab() {
       setIsUnlocked(true);
       setLeadSubmittedSuccess(true);
       setIsLeadModalOpen(false);
-      localStorage.setItem('mjm_demo_unlocked', 'true');
+      sessionStorage.setItem('mjm_demo_unlocked', 'true');
     } catch (err) {
       console.warn("Aviso al registrar lead en Firestore:", err);
       setIsUnlocked(true);
       setLeadSubmittedSuccess(true);
       setIsLeadModalOpen(false);
-      localStorage.setItem('mjm_demo_unlocked', 'true');
+      sessionStorage.setItem('mjm_demo_unlocked', 'true');
     } finally {
       setIsSubmittingLead(false);
     }
@@ -630,6 +715,7 @@ export default function IAVerificationLab() {
                                 norma_referencia={parsedData.norma_referencia}
                                 aptitud_de_uso={parsedData.aptitud_de_uso}
                                 puntos={parsedData.puntos}
+                                isDemo={isDemo}
                               />
                            </div>
 
@@ -641,15 +727,16 @@ export default function IAVerificationLab() {
                                  </div>
 
                                  <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-[#f7931b]/15 text-[#f7931b] border border-[#f7931b]/30 text-[9px] font-mono font-bold uppercase tracking-wider mb-2">
-                                    <span>⚡ Cómputo ISO 10012 Procesado</span>
+                                    <Zap size={11} />
+                                    <span>Recurso Premium · Motor IA ISO 10012</span>
                                  </div>
 
                                  <h4 className="font-space font-bold text-slate-900 dark:text-white text-sm leading-tight mb-2">
-                                    Matriz de Tolerancias y Dictamen Calculado
+                                    Matriz de Tolerancias y Dictamen Automatizado
                                  </h4>
 
                                  <p className="text-[11px] text-slate-600 dark:text-slate-300 mb-4 leading-relaxed font-normal">
-                                    Los errores absolutos, la incertidumbre expandida (U) y la evaluación de aptitud han sido procesados. Ingrese sus datos para desbloquear el informe completo.
+                                    El Sandbox muestra una vista previa de demostración protegida. Ingrese sus datos para desbloquear la matriz de ejemplo o solicitar acceso al análisis real con IA.
                                  </p>
 
                                  <button
@@ -666,7 +753,7 @@ export default function IAVerificationLab() {
                        <div>
                           {leadSubmittedSuccess && (
                             <div className="mb-4 p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 rounded-xl text-xs font-semibold flex items-center gap-2 animate-in fade-in">
-                               <CheckCircle size={16} /> ¡Análisis Desbloqueado! Ahora puede examinar la matriz metrológica y tolerancias.
+                               <CheckCircle size={16} /> ¡Vista de demostración desbloqueada! Ahora puede examinar la matriz metrológica de ejemplo.
                             </div>
                           )}
                           <ISOComparator 
@@ -680,6 +767,7 @@ export default function IAVerificationLab() {
                             norma_referencia={parsedData.norma_referencia}
                             aptitud_de_uso={parsedData.aptitud_de_uso}
                             puntos={parsedData.puntos}
+                            isDemo={isDemo}
                           />
                        </div>
                      )}
