@@ -18,6 +18,7 @@ const DRY_RUN = process.argv.includes('--dry-run');
 const TENANT_DOC = {
   nombre_empresa: 'Armada Nacional — Piloto Metrológico',
   nit: '899999003-ARMADA',
+  logo_url: '/logos/armada-arc-logo.jpeg',
   color_institucional_principal: '#234c74',
   color_institucional_secundario: '#f7931b',
   suscripcion_activa: true,
