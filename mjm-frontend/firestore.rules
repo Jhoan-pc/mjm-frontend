@@ -1,0 +1,298 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (MJM Metrologia / SPEC.md s4.9 v2.0.5)
+// ===============================================================
+//
+// 1. Root Collection: usuarios/{uid}
+//    - uid: string (matches Firebase Auth UID)
+//    - tenantId: string (assigned tenant ID)
+//    - rol: string ('superadmin' | 'sys_admin' | 'cliente_admin' | 'comandante_bi' | 'operador_panol' | 'operador' | legacy 'admin' | 'cliente_planta' | 'cliente_seccion')
+//    - isSuperAdmin: bool (optional)
+//    - email, nombre: string (PII - owner or superadmin read only)
+//
+// 2. Root Collection: tenants/{tenantId}
+//    - nombre: string
+//    - features: map (feature flags: multi_planta, costos_5_anios, panol_herramientas, bi_comando, etc.)
+//
+// 3. Tenant Subcollections: tenants/{tenantId}/...
+//    - inventario_metrologico/{id}: metrological assets; operador_panol/operador restricted to status/check/loan-lock fields
+//    - herramientas_mano/{id}: hand tools catalog managed by tenant admin & operador_panol
+//    - funcionarios/{id}: personnel directory managed by tenant admin & operador_panol
+//    - prestamos/{id}: tool/instrument loans; operador_panol cannot set or alter override_supervisor
+//    - laboratorios/{id}: calibration labs; read by tenant users, write by positive whitelist (isTenantOperatorOrAdmin)
+//    - historial_alertas/{id}: alert audit log; create by isTenantOperatorOrAdmin, operador_panol, or operador; update by isTenantOperatorOrAdmin
+//    - hierarchy/{id}: plant/area hierarchy nodes; write by isTenantOperatorOrAdmin
+//
+// 4. Root Collection: activities/{id}
+//    - tenantId: string (required for tenant isolation)
+//    - tipo: string (operador_panol/operador restricted to 'Verificación')
+//
+// 5. Root Collection: hierarchy/{id}
+//    - tenantId: string (required for tenant isolation)
+//
+// 6. Root Collection: leads_demo/{id}, chatbot_submissions/{id}
+//    - Public create with field count bounds (1..20); read/update/delete superadmin only
+//
+// 7. Root Collection: content/{docId}
+//    - Public read only for docId == 'landing'; authenticated read for others; write superadmin only
+//
+// 8. Root Collection: mail/{id}
+//    - Trigger Email queue; authenticated create by positive whitelist (isTenantOperatorOrAdmin, operador_panol, operador); read/update/delete superadmin only
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Identity & Role Resolution Helpers (Hybrid: Claims + Fallback)
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDocExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid));
+    }
+
+    function getUserDoc() {
+      return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data;
+    }
+
+    function userTenantId() {
+      return !isSignedIn() ? null : (
+        ('tenantId' in request.auth.token && request.auth.token.tenantId is string)
+          ? request.auth.token.tenantId
+          : (userDocExists() && 'tenantId' in getUserDoc() && getUserDoc().tenantId is string
+              ? getUserDoc().tenantId
+              : null)
+      );
+    }
+
+    function userRole() {
+      return !isSignedIn() ? null : (
+        ('rol' in request.auth.token && request.auth.token.rol is string)
+          ? request.auth.token.rol
+          : (userDocExists() && 'rol' in getUserDoc() && getUserDoc().rol is string
+              ? getUserDoc().rol
+              : null)
+      );
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        ('isSuperAdmin' in request.auth.token && request.auth.token.isSuperAdmin == true) ||
+        userRole() in ['superadmin', 'sys_admin'] ||
+        (userDocExists() && 'isSuperAdmin' in getUserDoc() && getUserDoc().isSuperAdmin == true)
+      );
+    }
+
+    function belongsToTenant(tenantId) {
+      return isSignedIn() && (isSuperAdmin() || (userTenantId() != null && userTenantId() == tenantId));
+    }
+
+    function isOperadorPanol() {
+      return isSignedIn() && userRole() == 'operador_panol';
+    }
+
+    function isOperador() {
+      return isSignedIn() && userRole() == 'operador';
+    }
+
+    function isTenantAdmin() {
+      return isSuperAdmin() || (isSignedIn() && userRole() == 'cliente_admin');
+    }
+
+    function isLegacyOperationalRole() {
+      return isSignedIn() && userRole() in ['admin', 'cliente_planta', 'cliente_seccion'];
+    }
+
+    function isTenantOperatorOrAdmin() {
+      return isTenantAdmin() || isLegacyOperationalRole();
+    }
+
+    // ===============================================================
+    // Payload Validation Helpers
+    // ===============================================================
+
+    function isReasonablePayload(maxKeys) {
+      return request.resource.data.keys().size() > 0 &&
+             request.resource.data.keys().size() <= maxKeys;
+    }
+
+    function isValidInstrumentUpdateForPanol() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+        'prestamo_activo_id',
+        'historial',
+        'lastStatus',
+        'estado',
+        'lastVerificationAt',
+        'updatedAt'
+      ]);
+    }
+
+    function isValidInstrumentUpdateForOperador() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+        'historial',
+        'lastStatus',
+        'estado',
+        'lastVerificationAt',
+        'updatedAt'
+      ]);
+    }
+
+    // ===============================================================
+    // Tenant Documents & Subcollections
+    // ===============================================================
+
+    match /tenants/{tenantId} {
+      allow read: if (isSignedIn() && (isSuperAdmin() || userTenantId() == tenantId)) || tenantId == 'sandboxdemo';
+      allow write: if isSuperAdmin();
+
+      match /inventario_metrologico/{id} {
+        allow read: if belongsToTenant(tenantId) || tenantId == 'sandboxdemo';
+        allow create: if belongsToTenant(tenantId) &&
+                         isTenantOperatorOrAdmin() &&
+                         isReasonablePayload(100);
+        allow update: if belongsToTenant(tenantId) &&
+                         isReasonablePayload(100) && (
+                           isTenantOperatorOrAdmin() ||
+                           (isOperadorPanol() && isValidInstrumentUpdateForPanol()) ||
+                           (isOperador() && isValidInstrumentUpdateForOperador())
+                         );
+        allow delete: if isTenantAdmin() && belongsToTenant(tenantId);
+      }
+
+      match /herramientas_mano/{id} {
+        allow read: if belongsToTenant(tenantId) || tenantId == 'sandboxdemo';
+        allow create, update: if belongsToTenant(tenantId) &&
+                                 (isTenantAdmin() || isOperadorPanol()) &&
+                                 isReasonablePayload(80);
+        allow delete: if isTenantAdmin() && belongsToTenant(tenantId);
+      }
+
+      match /funcionarios/{id} {
+        allow read: if belongsToTenant(tenantId) || tenantId == 'sandboxdemo';
+        allow create, update: if belongsToTenant(tenantId) &&
+                                 (isTenantAdmin() || isOperadorPanol()) &&
+                                 isReasonablePayload(60);
+        allow delete: if isTenantAdmin() && belongsToTenant(tenantId);
+      }
+
+      match /prestamos/{id} {
+        allow read: if belongsToTenant(tenantId) || tenantId == 'sandboxdemo';
+        allow create: if belongsToTenant(tenantId) &&
+                         isReasonablePayload(60) && (
+                           isTenantAdmin() ||
+                           (isOperadorPanol() && (!('override_supervisor' in request.resource.data) || request.resource.data.override_supervisor == null))
+                         );
+        allow update: if belongsToTenant(tenantId) &&
+                         isReasonablePayload(60) && (
+                           isTenantAdmin() ||
+                           (isOperadorPanol() && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['override_supervisor']))
+                         );
+        allow delete: if isTenantAdmin() && belongsToTenant(tenantId);
+      }
+
+      match /laboratorios/{id} {
+        allow read: if belongsToTenant(tenantId) || tenantId == 'sandboxdemo';
+        allow create, update: if belongsToTenant(tenantId) &&
+                                 isTenantOperatorOrAdmin() &&
+                                 isReasonablePayload(60);
+        allow delete: if isTenantAdmin() && belongsToTenant(tenantId);
+      }
+
+      match /historial_alertas/{id} {
+        allow read: if belongsToTenant(tenantId) || tenantId == 'sandboxdemo';
+        allow create: if belongsToTenant(tenantId) &&
+                         (isTenantOperatorOrAdmin() || isOperadorPanol() || isOperador()) &&
+                         isReasonablePayload(60);
+        allow update: if belongsToTenant(tenantId) &&
+                         isTenantOperatorOrAdmin() &&
+                         isReasonablePayload(60);
+        allow delete: if isTenantAdmin() && belongsToTenant(tenantId);
+      }
+
+      match /hierarchy/{id} {
+        allow read: if belongsToTenant(tenantId) || tenantId == 'sandboxdemo';
+        allow create, update: if belongsToTenant(tenantId) &&
+                                 isTenantOperatorOrAdmin() &&
+                                 isReasonablePayload(60);
+        allow delete: if isTenantAdmin() && belongsToTenant(tenantId);
+      }
+    }
+
+    // ===============================================================
+    // Root Collections
+    // ===============================================================
+
+    match /activities/{id} {
+      allow read: if (isSignedIn() && (isSuperAdmin() || resource.data.tenantId == userTenantId())) ||
+                     resource.data.tenantId == 'sandboxdemo';
+      allow create: if isSignedIn() &&
+                       isReasonablePayload(80) &&
+                       (isSuperAdmin() || request.resource.data.tenantId == userTenantId()) &&
+                       (isTenantOperatorOrAdmin() || ((isOperadorPanol() || isOperador()) && request.resource.data.tipo == 'Verificación'));
+      allow update: if isSignedIn() &&
+                       isReasonablePayload(80) &&
+                       (isSuperAdmin() || (resource.data.tenantId == userTenantId() && request.resource.data.tenantId == userTenantId())) &&
+                       (isTenantOperatorOrAdmin() || ((isOperadorPanol() || isOperador()) && resource.data.tipo == 'Verificación' && request.resource.data.tipo == 'Verificación'));
+      allow delete: if isSignedIn() &&
+                       (isSuperAdmin() || (isTenantAdmin() && resource.data.tenantId == userTenantId()));
+    }
+
+    match /usuarios/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isSuperAdmin());
+      allow write: if isSuperAdmin();
+    }
+
+    match /leads_demo/{id} {
+      allow create: if request.resource.data.keys().size() > 0 &&
+                       request.resource.data.keys().size() <= 20;
+      allow read, update, delete: if isSuperAdmin();
+    }
+
+    match /chatbot_submissions/{id} {
+      allow create: if request.resource.data.keys().size() > 0 &&
+                       request.resource.data.keys().size() <= 20;
+      allow read, update, delete: if isSuperAdmin();
+    }
+
+    match /content/{docId} {
+      allow read: if docId == 'landing' || isSignedIn();
+      allow write: if isSuperAdmin();
+    }
+
+    match /mail/{id} {
+      allow create: if isSignedIn() &&
+                       (isTenantOperatorOrAdmin() || isOperadorPanol() || isOperador()) &&
+                       isReasonablePayload(30);
+      allow read, update, delete: if isSuperAdmin();
+    }
+
+    match /hierarchy/{id} {
+      allow read: if isSignedIn() && (isSuperAdmin() || resource.data.tenantId == userTenantId());
+      allow create: if isSignedIn() &&
+                       isTenantOperatorOrAdmin() &&
+                       isReasonablePayload(60) &&
+                       (isSuperAdmin() || request.resource.data.tenantId == userTenantId());
+      allow update: if isSignedIn() &&
+                       isTenantOperatorOrAdmin() &&
+                       isReasonablePayload(60) &&
+                       (isSuperAdmin() || (resource.data.tenantId == userTenantId() && request.resource.data.tenantId == userTenantId()));
+      allow delete: if isSignedIn() &&
+                       isTenantOperatorOrAdmin() &&
+                       (isSuperAdmin() || resource.data.tenantId == userTenantId());
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test test/metrology.test.js",
+    "test": "node --test test/metrology.test.js test/panol.test.js test/biComando.test.js",
     "dev": "vite --port 3005",
     "build": "vite build",
     "preview": "vite preview"

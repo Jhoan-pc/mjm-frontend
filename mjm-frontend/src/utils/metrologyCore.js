@@ -40,12 +40,19 @@ export const buildExpectedActivities = (tenantId, instrumentId, instrumentData) 
           tenantId,
           instrumentId,
           instrumentNombre: instrumentData.nombre || 'Instrumento',
-          codigoMJM: instrumentData.codigo || instrumentData.codigoMJM || '',
+          codigoMJM: instrumentData.codigoMJM || instrumentData.codigo || '',
           tipo: routineLabels[key],
           estado: 'todo',
           fechaProgramada: dateStr,
           priority: instrumentData.riesgo_operativo === 'Alta' || instrumentData.riesgo_operativo === 'Crítica' ? 'high' : 'medium',
         };
+
+        if (instrumentData.planta_id !== undefined) {
+          activityData.planta_id = instrumentData.planta_id;
+        }
+        if (instrumentData.es_simulado !== undefined) {
+          activityData.es_simulado = instrumentData.es_simulado;
+        }
 
         if (isLast) {
           activityData.is_last_of_5_years = true;

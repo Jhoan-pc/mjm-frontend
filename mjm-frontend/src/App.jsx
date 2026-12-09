@@ -17,6 +17,8 @@ const Settings = lazy(() => import('./pages/dashboard/Settings'));
 const IAVerificationLab = lazy(() => import('./pages/dashboard/IAVerificationLab'));
 const HojaDeVidaPrint = lazy(() => import('./pages/dashboard/HojaDeVidaPrint'));
 const Cotizador = lazy(() => import('./pages/dashboard/Cotizador'));
+const PanolPrestamos = lazy(() => import('./pages/dashboard/PanolPrestamos'));
+const BIComando = lazy(() => import('./pages/dashboard/BIComando'));
 
 const PageLoader = () => (
   <div className="min-h-screen bg-[#050b14] flex flex-col items-center justify-center gap-4">
@@ -34,6 +36,16 @@ const PrivateRoute = ({ children }) => {
   }
 
   return isAuthenticated ? children : <Navigate to="/login" replace />;
+};
+
+export const FeatureRoute = ({ feature, anyOf, children }) => {
+  const tenant = useAuthStore((state) => state.tenant);
+  const features = tenant?.features || {};
+  const allowed = Array.isArray(anyOf) && anyOf.length > 0
+    ? anyOf.some((key) => features[key] === true)
+    : Boolean(feature && features[feature] === true);
+
+  return allowed ? children : <Navigate to="/dashboard" replace />;
 };
 
 function AppRoutes() {
@@ -84,8 +96,24 @@ function AppRoutes() {
             {/* Otros módulos */}
             <Route path="solicitudes" element={isSuperAdmin ? <ChatbotSubmissions /> : <Navigate to="/dashboard" replace />} />
             <Route path="ia-lab" element={<IAVerificationLab />} />
+            <Route
+              path="panol"
+              element={
+                <FeatureRoute anyOf={['prestamos_qr', 'herramientas_no_asegurables']}>
+                  <PanolPrestamos />
+                </FeatureRoute>
+              }
+            />
+            <Route
+              path="bi-comando"
+              element={
+                <FeatureRoute feature="bi_comando">
+                  <BIComando />
+                </FeatureRoute>
+              }
+            />
             <Route path="cotizador" element={<Cotizador />} />
-            <Route path="settings" element={<Settings />} />
+            <Route path="settings" element={isSuperAdmin ? <Settings /> : <Navigate to="/dashboard" replace />} />
           </Route>
 
           {/* Ruta de Impresión de Hoja de Vida - FUERA DEL LAYOUT DE DASHBOARD */}

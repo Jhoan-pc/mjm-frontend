@@ -37,7 +37,12 @@ export default function Login() {
       navigate('/dashboard');
     } catch (err) {
       console.error('Login error:', err);
-      setError('Credenciales inválidas o error de autenticación. Por favor verifique sus datos.');
+      const isCustomDomainMsg = err?.message && !String(err.message).includes('Firebase:');
+      setError(
+        isCustomDomainMsg
+          ? err.message
+          : 'Credenciales inválidas o error de autenticación. Por favor verifique sus datos.'
+      );
     } finally {
       setLoading(false);
     }

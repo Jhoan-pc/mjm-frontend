@@ -48,11 +48,18 @@ const syncActivitiesInFirestore = async (tenantId, instrumentId, instrumentData)
 
       if (matchIndex >= 0) {
         const actId = existingActivities[matchIndex].id;
-        promises.push(updateDoc(doc(db, 'activities', actId), {
+        const updatePayload = {
           instrumentNombre: expected.instrumentNombre,
           codigoMJM: expected.codigoMJM,
           priority: expected.priority
-        }));
+        };
+        if (expected.planta_id !== undefined) {
+          updatePayload.planta_id = expected.planta_id;
+        }
+        if (expected.es_simulado !== undefined) {
+          updatePayload.es_simulado = expected.es_simulado;
+        }
+        promises.push(updateDoc(doc(db, 'activities', actId), updatePayload));
         existingActivities.splice(matchIndex, 1);
       } else {
         promises.push(addDoc(collection(db, 'activities'), {
@@ -397,8 +404,16 @@ export const useInventoryStore = create((set, get) => ({
     
     let newLog = null;
     if (status === 'done' && instrumentId) {
-      const isMaint = (activity?.tipo || updateData.tipo || '').toLowerCase().includes('mantenimiento');
-      const isCalific = (activity?.tipo || updateData.tipo || '').toLowerCase().includes('calificaci');
+      const rawTipo = activity?.tipo || updateData.tipo || '';
+      const isMaint = rawTipo.toLowerCase().includes('mantenimiento');
+      const isCalific = rawTipo.toLowerCase().includes('calificaci');
+      const rawCosto = Number(updateData.costo_real);
+      const safeCostoReal = Number.isFinite(rawCosto) && rawCosto >= 0 ? rawCosto : 0;
+      const resolvedSubtipo = isMaint
+        ? (updateData.subtipo_mantenimiento === 'Correctivo' || rawTipo.toLowerCase().includes('correctiv')
+            ? 'Correctivo'
+            : 'Preventivo')
+        : null;
       
       const declaracion = isMaint 
         ? (updateData.estado_operativo === 'No Operativo' ? 'No Conforme' : 'Conforme')
@@ -406,7 +421,9 @@ export const useInventoryStore = create((set, get) => ({
 
       newLog = {
         fecha: updateData.fecha_ejecucion || new Date().toISOString().split('T')[0],
-        tipo: activity?.tipo || updateData.tipo || (isMaint ? 'Mantenimiento' : isCalific ? 'Calificación' : 'Calibración'),
+        tipo: isMaint ? 'Mantenimiento' : (rawTipo || (isCalific ? 'Calificación' : 'Calibración')),
+        ...(resolvedSubtipo ? { subtipo_mantenimiento: resolvedSubtipo } : {}),
+        costo_real: safeCostoReal,
         laboratorio: updateData.laboratorio_ejecutor || updateData.laboratorio || updateData.proveedor_ejecutor || (isMaint ? 'Taller Interno' : 'Laboratorio Metrológico MJM'),
         proveedor: updateData.laboratorio_ejecutor || updateData.laboratorio || updateData.proveedor_ejecutor || (isMaint ? 'Taller Interno' : 'Laboratorio Metrológico MJM'),
         certificado: updateData.certificado || updateData.certificado_numero || updateData.reporte_ot || (updateData.certificado_url ? 'SOPORTE-REGISTRADO' : (isMaint ? 'OT-INT-001' : 'CERT-INT-001')),
@@ -551,7 +568,15 @@ export const useInventoryStore = create((set, get) => ({
         loading: false
       }));
 
-      if (data.rutinas || data.nombre || data.codigoMJM || data.codigo || data.riesgo_operativo) {
+      if (
+        data.rutinas ||
+        data.nombre ||
+        data.codigoMJM ||
+        data.codigo ||
+        data.riesgo_operativo ||
+        data.planta_id !== undefined ||
+        data.es_simulado !== undefined
+      ) {
         const fullInst = await get().getInstrumentFromFirestore(instrumentId);
         if (fullInst) {
           await syncActivitiesInFirestore(tenantId, instrumentId, fullInst);

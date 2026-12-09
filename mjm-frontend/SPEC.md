@@ -1,8 +1,8 @@
 # MJM Metrología SaaS - Especificación de Arquitectura & Contrato de Negocio (SDD)
 
 > **Documento Canónico de Especificación (Spec-Anchored)**  
-> **Versión:** 1.0.0 (Extracción de Ingeniería Inversa Brownfield)  
-> **Fecha de Validación:** Septiembre 2026  
+> **Versión:** 2.0.5 (Ampliación Piloto Armada Nacional — RFC Tirano: Lista Blanca RBAC, Inmutabilidad Tipo & Transacciones Estrictas)  
+> **Fecha de Validación:** Diciembre 2026  
 > **Estado:** Activo en Producción (`http://localhost:3005`)  
 > **Ecosistema:** Delta CoreTech / MJM Asesorías Integrales
 
@@ -18,14 +18,29 @@
    - Control total de la plataforma.
    - Capacidad de conmutar entre diferentes *tenants* en caliente (`allTenants`).
    - Gestión de clientes, tarifas y cotizador.
-2. **Administrador de Tenant (Cliente Industrial):**
-   - Acceso exclusivo al inventario, hojas de vida y cronograma de su empresa (`tenantId`).
-   - Aprobación de comprobaciones de planta y descargas de certificados.
-3. **Metrólogo de Planta / Operador:**
+2. **Administrador de Tenant (`cliente_admin`):**
+   - Acceso exclusivo al inventario, hojas de vida, cronograma, pañol, préstamos y purga de simulados de su empresa (`tenantId`).
+   - Aprobación de comprobaciones de planta, descargas de certificados y *override* justificado de préstamos.
+3. **Comandante / BI Ejecutivo (`comandante_bi`) & Operador de Pañol (`operador_panol`):**
+   - `comandante_bi`: acceso de lectura consolidada y simulación financiera (5 años + IPC + `.mjmreport` en memoria + PDF) sobre las 4 plantas del tenant.
+   - `operador_panol`: lectura/escritura en `herramientas_mano`, `funcionarios` y `prestamos` (Code128, sin capacidad de `override_supervisor` ni borrados/purga); lectura en `inventario_metrologico`/`activities` y registro de comprobaciones rápidas in-situ.
+4. **Metrólogo de Planta / Operador (`operador`):**
    - Registro de comprobaciones rápidas in-situ contra patrones de referencia.
    - Consulta de fichas técnicas y estados de los equipos.
-4. **Modo Sandbox / Demo (`sandboxdemo`):**
+5. **Modo Sandbox / Demo (`sandboxdemo` / `demo`):**
    - Capa efímera aislada en `sessionStorage` (`mjm_demo_*`). Permite a prospectos interactuar con el sistema sin escribir en las colecciones maestras de Firestore.
+
+```typescript
+interface UsuarioPerfil {
+  id: string;                       // UID de Firebase Auth expuesto en authStore (user.id)
+  uid?: string;                     // Alias opcional
+  email: string;
+  nombre: string;
+  rol: 'superadmin' | 'cliente_admin' | 'comandante_bi' | 'operador_panol' | 'operador' | 'demo';
+  tenantId: string;
+  planta_id?: string;
+}
+```
 
 ---
 
@@ -59,6 +74,7 @@
 interface InstrumentoMetrologico {
   id: string;
   codigoMJM: string;               // Identificador único (ej: MJM-DIM-001)
+  codigo?: string;                 // Alias legacy equivalente a codigoMJM
   nombre: string;                  // Nombre del equipo (ej: Calibrador Pie de Rey Digital)
   marca: string;                   // Marca fabricante (Mitutoyo, Starrett, Fluke)
   modelo: string;                  // Modelo comercial
@@ -71,7 +87,15 @@ interface InstrumentoMetrologico {
   tolerancia_proceso: number;      // Error Máximo Permitido (EMP) del proceso (en unidad base)
   unidad_medida: string;           // mm, kg, °C, bar, V, etc.
   riesgo_operativo: 'Crítica' | 'Alta' | 'Media' | 'Baja';
-  estado: 'Operativo' | 'En Calibración' | 'Fuera de Servicio' | 'De Baja';
+  estado: 'Operativo' | 'En Calibración' | 'Fuera de Servicio' | 'De Baja' | 'Activo' | 'Vencido' | 'No Conforme';
+  planta_id?: string;              // Ej: 'planta-1'..'planta-4' (cuando multi_planta = true)
+  valor_reposicion?: number;       // Valor comercial de reemplazo en COP (entero)
+  costo_calibracion_est?: number;  // Costo unitario estimado de calibración (COP)
+  costo_mantenimiento_est?: number;// Costo unitario estimado de mantenimiento preventivo (COP)
+  costo_verificacion_est?: number; // Costo unitario estimado de verificación intermedia (COP)
+  costo_calificacion_est?: number; // Costo unitario estimado de calificación (COP)
+  es_simulado?: boolean;           // true solo para datos semilla de plantas simuladas
+  prestamo_activo_id?: string | null; // Lock determinístico para runTransaction anti-doble-préstamo
   foto_url?: string;               // URL en Firebase Storage
   certificado_url?: string;        // Último certificado PDF vigente
   rutinas?: {
@@ -111,13 +135,18 @@ interface ActividadOperativa {
   instrumentNombre: string;
   codigoMJM: string;
   tipo: 'Calibración' | 'Verificación' | 'Mantenimiento' | 'Calificación';
-  estado: 'todo' | 'in_progress' | 'done' | 'overdue';
+  subtipo_mantenimiento?: 'Preventivo' | 'Correctivo'; // Obligatorio cuando tipo === 'Mantenimiento'
+  costo_real?: number;              // Opcional (default 0) en general; obligatorio (>= 0) cuando subtipo_mantenimiento === 'Correctivo'
+  planta_id?: string;               // Propagado desde InstrumentoMetrologico.planta_id
+  estado: 'todo' | 'in_progress' | 'doing' | 'done' | 'overdue';
   fechaProgramada: string;          // YYYY-MM-DD
   priority: 'high' | 'medium' | 'low';
   is_last_of_5_years?: boolean;
+  es_simulado?: boolean;            // Propagado desde InstrumentoMetrologico.es_simulado para purga en 1 clic
   createdAt: string;
 }
 ```
+> **Normalización de código vivo:** `buildExpectedActivities` debe priorizar `instrumentData.codigoMJM || instrumentData.codigo || ''` y propagar `planta_id` y `es_simulado` hacia cada actividad generada **omitiendo las claves cuando sean `undefined`** (evitando errores de `addDoc` en Firestore y preservando `test/metrology.test.js`). `inventoryStore.syncActivitiesInFirestore` debe actualizar `planta_id` y `es_simulado` en las actividades `'todo'` existentes, e `updateInstrument` debe invocar `syncActivitiesInFirestore` cuando cambie cualquiera de ambos campos. `inventoryStore.updateActivityStatus` debe persistir explícitamente `subtipo_mantenimiento` y `costo_real` (coaccionado a `Number` finito `>= 0`, default `0`) dentro de `newLog` en `inventario_metrologico.historial[]`. Asimismo, cuando `Calendario.jsx` (L866–876) y `KanbanMetrologico.jsx` (L659–669) autogeneren un mantenimiento tras un cierre `'No Conforme'`, deben emitir `tipo: 'Mantenimiento'` + `subtipo_mantenimiento: 'Correctivo'` propagando `planta_id` y `es_simulado` (omitiendo `undefined`), y `ClosureModal.jsx` debe reconocer también el valor legacy `tipo === 'Mantenimiento Correctivo'` como `'Mantenimiento'` + `'Correctivo'` para que registros históricos sigan computando en `RCR`. Finalmente, `DashboardLayout.jsx` (`stats.enProceso`) debe contar `'in_progress'` y `'doing'` como equivalentes de actividad en ejecución, y los estados de instrumento `'Vencido' | 'No Conforme' | 'Fuera de Servicio' | 'De Baja'` se normalizan como no aptos para préstamo.
 
 ### 3.3 Entidad: Comprobación en Planta / Verificación Intermedia
 Registrada en la subcolección de historial del instrumento o en la colección central de comprobaciones:
@@ -159,6 +188,89 @@ interface LeadDemoSandbox {
 }
 ```
 > **Degradación elegante:** Si la escritura en `leads_demo` falla por reglas de red o permisos en entorno efímero, el flujo desbloquea la vista de demostración localmente en `sessionStorage` sin bloquear la experiencia del visitante.
+
+### 3.5 Entidad: Configuración de Tenant & Feature Flags (`tenants/{tenantId}`)
+```typescript
+interface PlantaConfig {
+  id: string;                       // Ej: 'planta-1'..'planta-4'
+  nombre: string;                   // Ej: 'Planta 1 (Base Principal)'
+  es_simulada?: boolean;            // false en Planta 1 real, true en Plantas 2-4 simuladas
+}
+
+interface TenantFeatures {
+  costos_5_anios?: boolean;         // Default estricto: false cuando se omite
+  prestamos_qr?: boolean;           // Default estricto: false (préstamos por código de barras)
+  herramientas_no_asegurables?: boolean; // Default estricto: false
+  multi_planta?: boolean;           // Default estricto: false
+  bi_comando?: boolean;             // Default estricto: false
+}
+
+interface TenantConfig {
+  id: string;
+  nombre_empresa: string;
+  features?: TenantFeatures;        // Si es undefined, TODAS las capacidades piloto evalúan false
+  plantas?: PlantaConfig[];         // Por defecto 4 plantas en armada-piloto; extensible a N
+}
+```
+
+### 3.6 Entidad: Herramienta de Mano / Pañol (`tenants/{tenantId}/herramientas_mano/{id}`)
+Inventario liviano para activos no asegurables (alicates, llaves de tubos, extractores). **No posee Hoja de Vida ISO 10012, calibraciones ni proyección a 5 años.**
+```typescript
+interface HerramientaMano {
+  id?: string;
+  codigo_barras: string;            // Código único Code128 (escáner USB o etiqueta imprimible)
+  nombre: string;
+  marca?: string;
+  planta_duena_id: string;          // Ej: 'planta-1'
+  estado: 'En Pañol' | 'Prestada a Técnico' | 'Prestada a Otra Planta' | 'Dañada' | 'De Baja';
+  ubicacion_actual?: string;        // Ej: 'Planta 1 - Pañol' o 'Planta 3 (En préstamo)'
+  valor_reposicion?: number;        // Opcional en COP (entero) para control de pérdidas
+  prestamo_activo_id?: string | null; // Lock determinístico para runTransaction anti-doble-préstamo
+  es_simulado?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+### 3.7 Entidad: Funcionario / Custodio (`tenants/{tenantId}/funcionarios/{id}`)
+```typescript
+interface Funcionario {
+  id?: string;
+  nombre: string;
+  grado_o_cargo: string;
+  documento_o_codigo: string;       // Código de barras de carnet / identificación
+  planta_id: string;
+  activo: boolean;
+  es_simulado?: boolean;
+}
+```
+
+### 3.8 Entidad: Préstamo y Traslado entre Plantas (`tenants/{tenantId}/prestamos/{id}`)
+```typescript
+interface PrestamoActivo {
+  id?: string;
+  tipo_activo: 'instrumento' | 'herramienta';
+  activo_id: string;
+  activo_codigo: string;            // codigoMJM o codigo_barras
+  activo_nombre: string;
+  modalidad: 'funcionario' | 'traslado_planta';
+  estado: 'activo' | 'en_transito' | 'recibido_otra_planta' | 'devuelto'; // 'vencido' es derivado en UI (estado !== 'devuelto' && fecha_compromiso < hoy)
+  planta_origen_id: string;
+  planta_destino_id?: string;       // Obligatorio cuando modalidad === 'traslado_planta'
+  entregado_por: string;            // Usuario/pañolero que entrega
+  recibido_por_id: string;          // ID de Funcionario o responsable en planta destino
+  recibido_por_nombre: string;
+  fecha_salida: string;             // ISO Date/Time
+  fecha_compromiso: string;         // YYYY-MM-DD
+  fecha_devolucion_real?: string;   // ISO Date/Time
+  override_supervisor?: {           // Solo si se autoriza préstamo de equipo vencido/No Conforme
+    autorizado_por: string;
+    justificacion: string;
+    fecha: string;
+  };
+  es_simulado?: boolean;
+}
+```
 
 ---
 
@@ -235,6 +347,58 @@ interface LeadDemoSandbox {
 - **Ruta Principal:** `/dashboard/kanban` (Gestión táctica del flujo de trabajo en piso y taller: Programadas, Semana en Curso, En Ejecución Técnica y Vencidas).
 - **Operabilidad:** 100% interactivo. Permite transicionar tarjetas vía Drag & Drop o botones táctiles, abriendo el `ClosureModal` para adjuntar certificados de calibración, emitir dictamen de conformidad ISO 10012 y disparar alertas de mantenimiento correctivo.
 
+### 4.7 Módulo Piloto Armada: Pañol de Herramientas & Préstamos (Código de Barras Code128)
+- **Activación:** Visible y accesible **únicamente** cuando `tenant.features?.prestamos_qr === true` o `tenant.features?.herramientas_no_asegurables === true`.
+- **Mecanismo de Lectura & Normalización:** Escáner USB de escritorio (emulación de teclado + `Enter`) y entrada manual de código, complementado con generación e impresión nativa de etiquetas SVG **Code128** (sin dependencias de cámara en `package.json`). Toda búsqueda por código se normaliza con `.trim().toUpperCase()` y busca en `herramientas_mano.codigo_barras`, `inventario_metrologico.codigoMJM || codigo` y `funcionarios.documento_o_codigo`.
+- **Separación de Activos:** `herramientas_mano` opera en su propia vista liviana (`/dashboard/panol`) sin Hoja de Vida ISO 10012, sin calibraciones y sin contaminar `activities` ni KPIs metrológicos.
+- **Préstamos Internos & Rotación entre Plantas:**
+  - *Préstamo a Funcionario:* Registra salida desde pañol hacia un `Funcionario` (`estado: 'activo'`). El vencimiento (`esta_vencido`) se **deriva exclusivamente en UI** (`estado !== 'devuelto' && fecha_compromiso < hoy`) sin mutar `estado` en Firestore para no sobrescribir `'en_transito'` o `'recibido_otra_planta'`.
+  - *Traslado entre Plantas:* Planta origen registra `modalidad: 'traslado_planta'` (`estado: 'en_transito'`); Planta destino confirma recepción (`estado: 'recibido_otra_planta'`) quedando pendiente de devolución hasta cerrar el ciclo (`estado: 'devuelto'`).
+- **Atomicidad de Préstamos y Devoluciones (`runTransaction`):** Al crear un préstamo, confirmar recepción en otra planta (validando `loan.estado === 'en_transito'`) o registrar una devolución, el sistema ejecuta una operación atómica `runTransaction()` leyendo el documento del activo (`inventario_metrologico/{activo_id}` o `herramientas_mano/{activo_id}`) vía `transaction.get(activoRef)` (sin `query()` dentro de la transacción), verificando `!activo.prestamo_activo_id` y, para instrumentos sin `override_supervisor`, que `activo.estado` no pertenezca a `['Vencido', 'No Conforme', 'Fuera de Servicio', 'De Baja']` antes de emitir. En el mismo commit crea `prestamos/{newId}` y fija `prestamo_activo_id = newId` (más `herramientas_mano.estado` en `'Prestada a Técnico'` / `'Prestada a Otra Planta'`); al registrar devolución (`estado: 'devuelto'`), libera atómicamente `prestamo_activo_id = null` (y restaura `herramientas_mano.estado = 'En Pañol'`).
+- **Política Poka-Yoke & Bloqueo Anti-Doble-Préstamo:**
+  - **Doble préstamo prohibido:** Se bloquea prestar cualquier `activo_id` (instrumento o herramienta) que ya tenga un préstamo abierto (`estado !== 'devuelto'`).
+  - **Bloqueo de Herramienta:** Se bloquea prestar una `HerramientaMano` cuyo `estado` sea `'Dañada' | 'De Baja' | 'Prestada a Técnico' | 'Prestada a Otra Planta'`.
+  - **Bloqueo Metrológico de Instrumento:** Al intentar prestar un `instrumento`, el sistema evalúa si tiene estado no apto (`'Vencido' | 'No Conforme' | 'Fuera de Servicio' | 'De Baja'`) o actividades de calibración vencidas (`estado === 'todo' && fechaProgramada < hoy`). Emite **alerta roja con bloqueo duro por defecto**; únicamente `isSuperAdmin` o `cliente_admin` puede habilitar *override* ingresando una justificación escrita obligatoria que queda auditada en `override_supervisor`.
+
+### 4.8 Módulo Piloto Armada: BI Ejecutivo de Comando (4 Plantas, Costos 5 Años + IPC, RCR y Consolidación Offline + PDF)
+- **Activación:** Visible y accesible **únicamente** cuando `tenant.features?.bi_comando === true` (`/dashboard/bi-comando`).
+- **Moneda & Proyección a 5 Años con Inflación (IPC):**
+  - Moneda canónica: **COP** (valores enteros).
+  - El presupuesto proyectado a 5 años (año actual $t=0$ y próximos 4 años $t=1\dots4$, desglosado mes a mes) se calcula **dinámicamente** a partir de `instruments` + `buildExpectedActivities`, multiplicando cada rutina (`Calibración`, `Mantenimiento`, `Verificación`, `Calificación`) por su costo unitario estimado (`costo_*_est`, default `0` si falta) y aplicando el slider interactivo de inflación anual (`0%`–`15%`):
+    $$\text{Costo}_t = \text{Costo}_{\text{base}} \times \left(1 + \frac{\text{IPC}}{100}\right)^t$$
+- **Índice Reparar vs. Reemplazar (`RCR`):**
+  - Se calcula con los `costo_real` de mantenimientos marcados como `subtipo_mantenimiento === 'Correctivo'` (obligatorio `>= 0` al cerrar un correctivo en `ClosureModal` y persistido en `historial[]`) en los últimos 12 meses según `historial[].fecha` (ISO `YYYY-MM-DD`):
+    $$\text{RCR} = \frac{\sum \text{Correctivos (12 meses)}}{\text{valor\_reposicion}} \times 100$$
+  - Semáforo: 🟢 `< 35%`, 🟡 `35% – 50%`, 🔴 `> 50%` (o `≥ 3` correctivos en 12 meses según `historial[].fecha`, o `2` calibraciones consecutivas ordenando las entradas de tipo `Calibración` por `fecha` descendente con `declaracion_conformidad === 'No Conforme'` en las 2 más recientes) → marcado como **"Sugerido para Cambio / Reposición"**.
+  - **Caso borde:** Si `valor_reposicion` es `null`, `undefined` o `<= 0`, el valor numérico de `RCR` muestra `"Sin valor de reposición"` (nunca `NaN`/`Infinity`), pero los otros dos disparadores rojos independientes (`≥ 3` correctivos en 12m o `2` calibraciones No Conformes consecutivas) **sí** marcan igualmente el equipo como `"Sugerido para Cambio / Reposición"`.
+- **Paquete Offline por Planta (`.mjmreport` + CSV) & Consolidación en Memoria + PDF:**
+  - Cada planta exporta 1 archivo JSON `.mjmreport` (más CSV para Excel) con esquema estricto:
+    `{ schemaVersion: '1.0', tenantId, plantaId, plantaNombre, exportedAt, instrumentos[], activities[], herramientas_mano[], prestamos[], funcionarios[] }`, filtrando `activities[]` por `a.planta_id === plantaId || instrumentPlantaMap[a.instrumentId] === plantaId` y `prestamos[]` por `p.planta_origen_id === plantaId || p.planta_destino_id === plantaId`.
+  - Al arrastrar los reportes (hasta 4 plantas) al BI de Comando, la consolidación se ejecuta **100% en memoria local del navegador** (cero sobrescritura en Firestore) para validar la arquitectura offline; valida esquema JSON, deduplica `prestamos[]` por `prestamo.id` conservando el registro más reciente según `fecha_devolucion_real || fecha_salida`, reemplaza si llega un archivo repetido del mismo `plantaId` con aviso al usuario, y advierte si `tenantId` difiere.
+  - Incluye botón **"Descargar Informe Ejecutivo PDF"** (vista limpia `@media print` tamaño carta vía `react-to-print`) para preservar la instantánea consolidada.
+
+### 4.9 Aislamiento Multi-Tenant, Feature Flags, Seguridad Firestore & Purga de Simulados
+- **Cero Impacto en Tenants Actuales & Matriz de Roles:** `App.jsx` implementa guarda `<FeatureRoute feature="..." />`, protege `/dashboard/settings` exclusivamente para `isSuperAdmin` (alineado con `DashboardLayout.jsx` y `firestore.rules`), y `DashboardLayout.jsx` sincroniza dinámicamente `tenants/{tenant.id}` para cualquier tenant activo, alinea su verificación `isDemo` con la Regla Canónica de §4.3, mapea los breadcrumbs de `/dashboard/panol` y `/dashboard/bi-comando`, muestra badges diferenciados para `comandante_bi`, `operador_panol` y `operador`, y cuenta `'doing'` + `'in_progress'` en `stats.enProceso`. Si `tenant.features` no define un flag en `true`, la ruta y el menú permanecen inaccesibles. Dentro de `/dashboard/panol` y `/dashboard/bi-comando`, `comandante_bi` opera en modo solo lectura sobre datos de Firestore (con simulación IPC y carga `.mjmreport` en memoria) y `operador_panol` no tiene acceso a *override* de préstamos ni a purga de simulados.
+- **Captura UI Condicionada por Feature Flags:** En los modales de creación/edición de instrumentos (`Inventario.jsx` y `EditInstrumentModal` en `HojaDeVida.jsx`), el selector `planta_id` se muestra únicamente si `tenant.features?.multi_planta === true`, y los campos `valor_reposicion` y `costo_*_est` únicamente si `tenant.features?.costos_5_anios === true`, dejando intactos los formularios de los clientes actuales.
+- **Limpieza Hermética de Suscripciones (`Zero Bleeding`):** Todos los nuevos listeners `onSnapshot` (`herramientas_mano`, `prestamos`, `funcionarios`) se registran y cancelan obligatoriamente en `authStore.switchTenant()` y `authStore.logout()`, purgando su estado en memoria al instante.
+- **Seguridad `firestore.rules`, `firestore.indexes.json` & Endurecimiento de `authStore.js`:** Antes de desplegar Fase 1 a producción, se versionarán `firestore.rules` (vía `firestore-rules-author`) y `firestore.indexes.json` en la raíz del proyecto, registrando ambos en `firebase.json` (`"firestore": { "rules": "firestore.rules", "indexes": "firestore.indexes.json" }`):
+  - *Resolución híbrida de identidad en `firestore.rules`:* Resuelve `tenantId`, `rol` e `isSuperAdmin` desde `request.auth.token` (Custom Claims) con fallback controlado a `get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data` para no bloquear usuarios reales existentes ni al SuperAdmin antes del backfill de claims.
+  - *Subcolecciones `tenants/{tenantId}/{subcollection}`:* Todas las reglas de escritura sobre colecciones maestras del tenant deben usar **lista blanca positiva de roles** (`isTenantAdmin()` y roles operativos explícitos `['admin', 'cliente_planta', 'cliente_seccion']`, prohibido autorizar por negación abierta como `!isComandanteBI()`). Cubre `inventario_metrologico`, `herramientas_mano`, `prestamos`, `funcionarios`, `laboratorios`, `historial_alertas` y `hierarchy`; exige `request.auth != null` y coincidencia de `tenantId` (o `isSuperAdmin == true`), deniega escrituras a `comandante_bi`, restringe `override_supervisor` y borrados/purga a `superadmin`/`cliente_admin`, y tipa los permisos de `operador_panol` y `operador`:
+    - `operador_panol`: `create`/`update` (sin `delete`) en `herramientas_mano`, `funcionarios` y `prestamos`; en `prestamos`, `override_supervisor` está prohibido en `create` (`!('override_supervisor' in request.resource.data)`) y es **inmutable** en `update` (`!request.resource.data.diff(resource.data).affectedKeys().hasAny(['override_supervisor'])`) para permitir registrar devoluciones de préstamos autorizados por admin; en `inventario_metrologico`, `update` restringido exclusivamente vía `request.resource.data.diff(resource.data).affectedKeys().hasOnly(['prestamo_activo_id', 'historial', 'lastStatus', 'estado', 'lastVerificationAt', 'updatedAt'])` (soportando préstamos y `recordPlantCheck()`).
+    - `operador`: sin permisos de escritura en `herramientas_mano`, `funcionarios` ni `prestamos`; en `inventario_metrologico`, `update` restringido exclusivamente a los campos de comprobación en planta (`['historial', 'lastStatus', 'estado', 'lastVerificationAt', 'updatedAt']`, sin editar datos maestros ni borrar).
+  - *Colecciones raíz vivas:*
+    - `activities/{id}`: validación por `resource.data.tenantId` / `request.resource.data.tenantId` igual al `tenantId` del usuario (o `isSuperAdmin`), usando lista blanca positiva de roles (`isTenantOperatorOrAdmin()` para escrituras generales; `operador_panol` y `operador` restringidos a `create` con `request.resource.data.tipo == 'Verificación'` y `update` con `resource.data.tipo == 'Verificación' && request.resource.data.tipo == 'Verificación'`, sin `delete`; `comandante_bi` sin escritura).
+    - `usuarios/{uid}` y `tenants/{tenantId}`: lectura del propio perfil/tenant (o `isSuperAdmin`), escritura solo `isSuperAdmin`.
+    - `leads_demo/{id}` y `chatbot_submissions/{id}`: `allow create: if true` (con validación básica de campos), lectura/borrado solo `isSuperAdmin`.
+    - `content/{docId}`: lectura pública de `content/landing` para el sitio web, escritura solo `isSuperAdmin`.
+    - `mail/{id}` y `hierarchy/{id}`: creación autenticada para roles operativos/admin del tenant o `isSuperAdmin` (en `mail`, sin lectura/borrado abierto; en `hierarchy`, lectura/escritura validando `resource.data.tenantId` / `request.resource.data.tenantId` igual al `tenantId` del usuario o `isSuperAdmin`).
+    - `sandboxdemo`: lectura pública controlada únicamente sobre `tenants/sandboxdemo/**` y `activities` con `tenantId == 'sandboxdemo'` (cero escrituras sin `request.auth`) para preservar `loginDemo()`.
+  - *Política de Bypasses `mjm_mock_session` y `storage.rules`:* Las cuentas operativas reales (incluido SuperAdmin) deben autenticarse vía Firebase Auth (`signInWithEmailAndPassword`) para satisfacer `request.auth != null` en `firestore.rules` y `storage.rules`; los accesos sin `request.auth` (`request.auth == null`) quedan limitados a `content/landing`, creación de `leads_demo`/`chatbot_submissions` y lectura de `sandboxdemo`. Asimismo, `storage.rules` exige Custom Claims para subida de PDFs (cubierto por `provision_armada_tenant.cjs` para `armada-piloto`; los usuarios existentes creados vía `Settings.jsx` requieren backfill de Custom Claims antes de subir PDFs).
+  - *Índice compuesto (`firestore.indexes.json`):* Declara el índice compuesto sobre `activities` (`tenantId` ASC, `es_simulado` ASC) requerido por la purga en 1 clic.
+  - *Endurecimiento de `src/store/authStore.js` y `src/pages/Login.jsx` (Tarea 2.1):* Eliminar los bypasses hardcoded de `mjm_mock_session` para cuentas reales (`admin@mjm.com`, `master@mjm.com`, `proyectos@asesoriasmjm.com`, `admin@industrias.com`, líneas 284–371) y la restauración de sesiones no-demo desde `mjm_mock_session` en `initializeAuth` (líneas 217–259), dejando `mjm_mock_session` exclusivamente para `sandboxdemo` (`loginDemo()`). Eliminar además el fallback inseguro en `onAuthStateChanged` que asignaba `rol: 'superadmin'` cuando falta `usuarios/{uid}` (fail-closed); en `login()`, si `!userDoc.exists()`, ejecutar `await signOut(auth)` y **lanzar `throw new Error(...)`**; y actualizar `src/pages/Login.jsx` para renderizar `err.message` en lugar de sobrescribirlo con un mensaje genérico.
+  - *Aprovisionamiento `armada-piloto`:* Los usuarios del piloto se autentican vía Firebase Auth real (`signInWithEmailAndPassword`) con Custom Claims (`{ tenantId, rol, isSuperAdmin }`) y documento espejo obligatorio en `usuarios/{uid}`, aprovisionados mediante `functions/scripts/provision_armada_tenant.cjs` (requiere ejecutar previamente `npm --prefix functions install` para instalar `firebase-admin`, además de credenciales Admin SDK vía `GOOGLE_APPLICATION_CREDENTIALS` o ADC y contraseña vía `ARMADA_SEED_PASSWORD`): `admin.armada@mjm.local` (`cliente_admin`), `comandante.armada@mjm.local` (`comandante_bi`) y `panol.armada@mjm.local` (`operador_panol`).
+- **Purga en 1 Clic (`es_simulado: true`):** Ubicada en la barra de cabecera de `/dashboard/bi-comando` (visible únicamente para `isSuperAdmin` o `user?.rol === 'cliente_admin'`) con doble confirmación; elimina en lotes `writeBatch` de máximo `450` operaciones los registros con `es_simulado === true` en las 5 colecciones (`inventario_metrologico`, `activities`, `herramientas_mano`, `prestamos`, `funcionarios`), manteniendo intactos los datos reales de `Planta 1`.
+
 ---
 
 ## 5. Matriz de Tareas Atómicas (Roadmap de Mantenimiento SDD)
@@ -247,3 +411,8 @@ interface LeadDemoSandbox {
 - [x] **Tarea 1.5 (Completada):** Corrección de contraste y accesibilidad visual WCAG en modal de detalle (`Inventario.jsx`): Badge de código de activo (`#0B1326` con texto `#f7931b`) y botón de acción principal `Ver Expediente Completo` (`bg-mjm-navy text-white`).
 - [x] **Tarea 1.6 (Completada):** Reactivación y rediseño del Tablero Kanban Operativo (`/dashboard/kanban`) con barra flotante de filtros, operabilidad táctil y Drag & Drop, y reorganización semántica del Sidebar en 4 categorías de flujo de valor metrológico.
 - [x] **Tarea 1.7 (Completada):** Blindaje FinOps del Modo Sandbox (`isDemo`) en `IAVerificationLab.jsx` (0 llamadas a Gemini con mock ISO 10012 + vidrio esmerilado Recurso Premium + `sessionStorage`), preservación de Gemini real para SuperAdmin/clientes, y sanitización numérica en `ISOComparator` para erradicar unidades duplicadas y `NaN` en Banda de Guarda.
+- [x] **Tarea 2.1 (Completada — Fase 1 Armada):** Versionar `firestore.rules` (vía `firestore-rules-author`) y `firestore.indexes.json` en `firebase.json`, endurecer `authStore.js` + `Login.jsx` (eliminar bypasses `mjm_mock_session` no-demo, fail-closed + `throw new Error` + limpieza total de listeners), proteger `/dashboard/settings` para `isSuperAdmin`, implementar `TenantConfig.features` + `<FeatureRoute />` en `App.jsx` y sincronización/roles/breadcrumbs/isDemo en `DashboardLayout.jsx`.
+- [x] **Tarea 2.2 (Completada — Fase 1 Armada):** Extender `InstrumentoMetrologico`, `metrologyCore.js` (omitiendo `undefined`), `ClosureModal.jsx` (soportando también `'Mantenimiento Correctivo'` legacy), normalizar autogeneración de correctivos en `Calendario.jsx` + `KanbanMetrologico.jsx`, actualizar `inventoryStore.js` (`syncActivitiesInFirestore` + `newLog` con `costo_real` finito `>= 0`) y formularios (`Inventario.jsx` / `HojaDeVida.jsx` condicionados por feature flags).
+- [x] **Tarea 2.3 (Completada — Fase 1 Armada):** Construir módulo Pañol de Herramientas (`herramientas_mano`), directorio `funcionarios`, etiquetas SVG Code128 + lectura USB y control atómico (`runTransaction` con lock `prestamo_activo_id`) de préstamos/traslados entre 4 plantas (`prestamos`) con Poka-Yoke de bloqueo + override supervisor.
+- [x] **Tarea 2.4 (Completada — Fase 1 Armada):** Construir tablero **BI Ejecutivo de Comando** (`/dashboard/bi-comando`) con proyección a 5 años + slider IPC (`0%–15%`), índice `RCR` Reparar vs. Reemplazar, radar de préstamos, export/import `.mjmreport` + CSV en memoria local y descarga en PDF (`react-to-print`).
+- [x] **Tarea 2.5 (Completada — Fase 1 Armada):** Ejecutar `npm --prefix functions install` y crear script `functions/scripts/provision_armada_tenant.cjs` (credenciales `GOOGLE_APPLICATION_CREDENTIALS`/ADC + Auth + Custom Claims + espejo `usuarios/{uid}` + tenant `armada-piloto` con Planta 1 real y Plantas 2–4 simuladas `es_simulado: true`) y botón de purga en lotes (`≤ 450` ops/batch).

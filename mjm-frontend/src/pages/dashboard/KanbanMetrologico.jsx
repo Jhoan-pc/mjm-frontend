@@ -32,7 +32,7 @@ import ClosureModal from '../../components/dashboard/ClosureModal';
 import { sendMetrologyEmailAlert } from '../../services/emailAlertService';
 
 // --- TIPO DE RUTINA BADGE ---
-const RoutineBadge = ({ tipo }) => {
+const RoutineBadge = ({ tipo, subtipo }) => {
   const configs = {
     'Calibración': {
       bg: 'bg-blue-500/10 dark:bg-blue-500/15',
@@ -61,7 +61,10 @@ const RoutineBadge = ({ tipo }) => {
     }
   };
 
-  const c = configs[tipo] || {
+  const effectiveType = tipo === 'Mantenimiento' && subtipo === 'Correctivo'
+    ? 'Mantenimiento Correctivo'
+    : tipo;
+  const c = configs[effectiveType] || {
     bg: 'bg-slate-500/10',
     text: 'text-slate-700 dark:text-slate-300',
     border: 'border-slate-500/20'
@@ -69,7 +72,7 @@ const RoutineBadge = ({ tipo }) => {
 
   return (
     <span className={`inline-flex items-center px-2 py-0.5 rounded text-[8.5px] font-mono font-bold uppercase tracking-wider border ${c.bg} ${c.text} ${c.border}`}>
-      {tipo || 'INTERVENCIÓN'}
+      {effectiveType || 'INTERVENCIÓN'}
     </span>
   );
 };
@@ -109,7 +112,7 @@ const ActivityCard = ({ act, column, onStart, onFinish, onRevert }) => {
       {/* Encabezado de la Tarjeta */}
       <div className="flex justify-between items-start mb-2 pl-1.5">
         <div className="flex items-center gap-1.5 flex-wrap">
-          <RoutineBadge tipo={act.tipo} />
+          <RoutineBadge tipo={act.tipo} subtipo={act.subtipo_mantenimiento} />
           {column === 'doing' && (
             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[8px] font-bold font-mono uppercase tracking-wider">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
@@ -661,11 +664,14 @@ export default function KanbanMetrologico() {
                   instrumentId: closureAct.instrumentId,
                   instrumentNombre: closureAct.instrumentNombre,
                   codigoMJM: closureAct.codigoMJM || '',
-                  tipo: 'Mantenimiento Correctivo',
+                  tipo: 'Mantenimiento',
+                  subtipo_mantenimiento: 'Correctivo',
                   estado: 'todo',
                   fechaProgramada: dateStr,
                   priority: 'high',
-                  notas: failureDesc
+                  notas: failureDesc,
+                  ...(closureAct.planta_id !== undefined ? { planta_id: closureAct.planta_id } : {}),
+                  ...(closureAct.es_simulado !== undefined ? { es_simulado: closureAct.es_simulado } : {})
                 };
 
                 addActivity(correctiveAct);

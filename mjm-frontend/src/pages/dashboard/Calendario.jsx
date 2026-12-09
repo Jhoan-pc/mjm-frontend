@@ -868,11 +868,14 @@ export default function Calendario() {
                   instrumentId: closureAct.instrumentId,
                   instrumentNombre: closureAct.instrumentNombre,
                   codigoMJM: closureAct.codigoMJM || '',
-                  tipo: 'Mantenimiento Correctivo',
+                  tipo: 'Mantenimiento',
+                  subtipo_mantenimiento: 'Correctivo',
                   estado: 'todo',
                   fechaProgramada: dateStr,
                   priority: 'high',
-                  notas: failureDesc
+                  notas: failureDesc,
+                  ...(closureAct.planta_id !== undefined ? { planta_id: closureAct.planta_id } : {}),
+                  ...(closureAct.es_simulado !== undefined ? { es_simulado: closureAct.es_simulado } : {})
                 };
 
                 await addActivity(correctiveAct);

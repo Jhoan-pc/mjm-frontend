@@ -19,7 +19,9 @@ import {
   Settings as SettingsIcon,
   Sparkles,
   Building,
-  Kanban
+  Kanban,
+  Barcode,
+  BarChart3
 } from 'lucide-react';
 import { useNavigate, useLocation, Link, Outlet } from 'react-router-dom';
 import mjmLogo from '../assets/mjm-logo-main.jpg';
@@ -55,7 +57,15 @@ export default function DashboardLayout() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const isDemo = isDemoMode || user?.id === 'sandbox-dev-001';
+  const isDemo = Boolean(
+    isDemoMode ||
+    (!isSuperAdmin && (
+      user?.rol === 'demo' ||
+      user?.id === 'sandbox-guest-001' ||
+      user?.id === 'sandbox-dev-001' ||
+      tenant?.id === 'sandboxdemo'
+    ))
+  );
 
   // 🌙 Sincronizar Modo Oscuro, Colores y Datos en Tiempo Real
   React.useEffect(() => {
@@ -66,9 +76,9 @@ export default function DashboardLayout() {
       root.classList.remove('dark');
     }
 
-    // Sincronizar datos frescos de la BD si estamos en Sandbox
+    // Sincronizar datos frescos del tenant activo desde Firestore
     const syncTenant = async () => {
-      if (tenant?.id === 'sandboxdemo' || tenant?.id === 'deltapruebas-sandbox') {
+      if (tenant?.id) {
         const { getDoc, doc } = await import('firebase/firestore');
         const { db } = await import('../config/firebase');
         try {
@@ -76,7 +86,9 @@ export default function DashboardLayout() {
           if (tDoc.exists()) {
              useAuthStore.setState({ tenant: { id: tDoc.id, ...tDoc.data() } });
           }
-        } catch (_) {}
+        } catch (err) {
+          console.warn('Aviso al sincronizar tenant activo:', err?.message || err);
+        }
       }
     };
 
@@ -101,7 +113,7 @@ export default function DashboardLayout() {
   const stats = useMemo(() => {
     const vencidos = activities.filter(act => act.estado === 'todo' && act.fechaProgramada < todayStr).length;
     const hoy = activities.filter(act => act.estado === 'todo' && act.fechaProgramada === todayStr).length;
-    const enProceso = activities.filter(act => act.estado === 'doing').length;
+    const enProceso = activities.filter(act => act.estado === 'doing' || act.estado === 'in_progress').length;
     return { vencidos, hoy, enProceso };
   }, [activities, todayStr]);
   const hasAlerts = stats.vencidos > 0 || stats.hoy > 0;
@@ -131,6 +143,12 @@ export default function DashboardLayout() {
       items: [
         { name: 'Dashboard', path: '/dashboard', icon: <LayoutDashboard size={19} /> },
         { name: 'Inventario de Activos', path: '/dashboard/inventario', icon: <Package size={19} /> },
+        ...((tenant?.features?.prestamos_qr === true || tenant?.features?.herramientas_no_asegurables === true)
+          ? [{ name: 'Pañol & Préstamos', path: '/dashboard/panol', icon: <Barcode size={19} /> }]
+          : []),
+        ...(tenant?.features?.bi_comando === true
+          ? [{ name: 'BI de Comando', path: '/dashboard/bi-comando', icon: <BarChart3 size={19} /> }]
+          : []),
       ]
     },
     {
@@ -380,6 +398,8 @@ export default function DashboardLayout() {
                       if (path === 'kanban') return 'Gestión Operativa';
                       if (path === 'ia-lab') return 'Confirmación Metrológica (ISO 10012)';
                       if (path === 'aseguramiento') return 'Comprobación Metrológica en Planta';
+                      if (path === 'panol') return 'Pañol & Préstamos';
+                      if (path === 'bi-comando') return 'BI Ejecutivo de Comando';
                       if (path === 'settings') return 'Ajustes del Sistema';
                       return 'Tablero General';
                     })()}
@@ -417,6 +437,18 @@ export default function DashboardLayout() {
                 ) : isSuperAdmin ? (
                   <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/30 flex items-center gap-1 shadow-xs">
                     <ShieldCheck size={9} /> SuperAdmin MJM
+                  </span>
+                ) : user?.rol === 'comandante_bi' ? (
+                  <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/30 flex items-center gap-1 shadow-xs">
+                    <ShieldCheck size={9} /> Comandante BI
+                  </span>
+                ) : user?.rol === 'operador_panol' ? (
+                  <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1 shadow-xs">
+                    <Package size={9} /> Operador Pañol
+                  </span>
+                ) : user?.rol === 'operador' ? (
+                  <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30 flex items-center gap-1 shadow-xs">
+                    <ShieldCheck size={9} /> Operador Planta
                   </span>
                 ) : (
                   <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-emerald-500/10 text-emerald-600 border border-emerald-500/30 flex items-center gap-1 shadow-xs">

@@ -59,6 +59,7 @@ const formatDateYYYYMMDD = (dateVal) => {
 };
 
 const EditInstrumentModal = ({ inst, onClose, onSave }) => {
+  const tenant = useAuthStore((state) => state.tenant);
   const [formData, setFormData] = useState({
     nombre: inst.nombre || '',
     marca: inst.marca || '',
@@ -77,7 +78,13 @@ const EditInstrumentModal = ({ inst, onClose, onSave }) => {
     ubicacion: inst.jerarquia?.ubicacion || inst.ubicacion || '',
     planta: inst.jerarquia?.planta || 'Planta Principal',
     area: inst.jerarquia?.area || 'Área General',
-    responsable: inst.responsable || ''
+    responsable: inst.responsable || '',
+    planta_id: inst.planta_id || tenant?.plantas?.[0]?.id || '',
+    valor_reposicion: inst.valor_reposicion ?? '',
+    costo_calibracion_est: inst.costo_calibracion_est ?? '',
+    costo_mantenimiento_est: inst.costo_mantenimiento_est ?? '',
+    costo_verificacion_est: inst.costo_verificacion_est ?? '',
+    costo_calificacion_est: inst.costo_calificacion_est ?? ''
   });
   const [saving, setSaving] = useState(false);
 
@@ -85,7 +92,7 @@ const EditInstrumentModal = ({ inst, onClose, onSave }) => {
     e.preventDefault();
     setSaving(true);
     try {
-      await onSave({
+      const payload = {
         ...formData,
         tolerancia_proceso: Number(formData.tolerancia_proceso) || 0.05,
         intervalo_confirmacion: Number(formData.intervalo_confirmacion) || 12,
@@ -96,7 +103,27 @@ const EditInstrumentModal = ({ inst, onClose, onSave }) => {
           area: formData.area,
           ubicacion: formData.ubicacion
         }
-      });
+      };
+      if (!tenant?.features?.multi_planta || !payload.planta_id) {
+        delete payload.planta_id;
+      }
+      if (!tenant?.features?.costos_5_anios) {
+        delete payload.valor_reposicion;
+        delete payload.costo_calibracion_est;
+        delete payload.costo_mantenimiento_est;
+        delete payload.costo_verificacion_est;
+        delete payload.costo_calificacion_est;
+      } else {
+        ['valor_reposicion', 'costo_calibracion_est', 'costo_mantenimiento_est', 'costo_verificacion_est', 'costo_calificacion_est'].forEach((k) => {
+          const n = Number(payload[k]);
+          if (payload[k] === '' || !Number.isFinite(n) || n < 0) {
+            delete payload[k];
+          } else {
+            payload[k] = Math.round(n);
+          }
+        });
+      }
+      await onSave(payload);
     } finally {
       setSaving(false);
     }
@@ -309,6 +336,76 @@ const EditInstrumentModal = ({ inst, onClose, onSave }) => {
                 <option value="De Baja">De Baja</option>
               </select>
             </div>
+
+            {tenant?.features?.multi_planta === true && (
+              <div>
+                <label className="block font-mono text-[10px] uppercase tracking-wider text-slate-500 mb-1 font-bold">Planta Asignada</label>
+                <select
+                  value={formData.planta_id}
+                  onChange={e => setFormData({ ...formData, planta_id: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg text-slate-900 dark:text-white"
+                >
+                  {(tenant.plantas || []).map((p) => (
+                    <option key={p.id} value={p.id}>{p.nombre}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {tenant?.features?.costos_5_anios === true && (
+              <>
+                <div>
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-slate-500 mb-1 font-bold">Valor Reposición (COP)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={formData.valor_reposicion}
+                    onChange={e => setFormData({ ...formData, valor_reposicion: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-slate-500 mb-1 font-bold">Costo Calibración Est. (COP)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={formData.costo_calibracion_est}
+                    onChange={e => setFormData({ ...formData, costo_calibracion_est: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-slate-500 mb-1 font-bold">Costo Mantenimiento Est. (COP)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={formData.costo_mantenimiento_est}
+                    onChange={e => setFormData({ ...formData, costo_mantenimiento_est: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-slate-500 mb-1 font-bold">Costo Verificación Est. (COP)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={formData.costo_verificacion_est}
+                    onChange={e => setFormData({ ...formData, costo_verificacion_est: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-slate-500 mb-1 font-bold">Costo Calificación Est. (COP)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={formData.costo_calificacion_est}
+                    onChange={e => setFormData({ ...formData, costo_calificacion_est: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg text-slate-900 dark:text-white"
+                  />
+                </div>
+              </>
+            )}
           </div>
 
           <div className="pt-4 border-t border-slate-200 dark:border-zinc-800 flex items-center justify-end gap-3">

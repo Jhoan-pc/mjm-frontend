@@ -55,7 +55,13 @@ const IndustrialWizard = ({ onClose }) => {
     magnitud: 'Longitud', resolucion: '', capacidadMaxima: '',
     tolerancia_proceso: '', intervalo_confirmacion: '12', riesgo_operativo: 'Medio',
     codigoMJM: `MET-${Math.floor(Math.random() * 1000).toString().padStart(3, '0')}`,
-    estado: 'Activo'
+    estado: 'Activo',
+    planta_id: tenant?.plantas?.[0]?.id || '',
+    valor_reposicion: '',
+    costo_calibracion_est: '',
+    costo_mantenimiento_est: '',
+    costo_verificacion_est: '',
+    costo_calificacion_est: ''
   });
 
   const steps = [
@@ -75,7 +81,27 @@ const IndustrialWizard = ({ onClose }) => {
   const handleFinish = async () => {
     setLoading(true);
     try {
-      await addInstrument({ ...form, tenantId: tenant.id });
+      const payload = { ...form, tenantId: tenant.id };
+      if (!tenant?.features?.multi_planta || !payload.planta_id) {
+        delete payload.planta_id;
+      }
+      if (!tenant?.features?.costos_5_anios) {
+        delete payload.valor_reposicion;
+        delete payload.costo_calibracion_est;
+        delete payload.costo_mantenimiento_est;
+        delete payload.costo_verificacion_est;
+        delete payload.costo_calificacion_est;
+      } else {
+        ['valor_reposicion', 'costo_calibracion_est', 'costo_mantenimiento_est', 'costo_verificacion_est', 'costo_calificacion_est'].forEach((k) => {
+          const n = Number(payload[k]);
+          if (payload[k] === '' || !Number.isFinite(n) || n < 0) {
+            delete payload[k];
+          } else {
+            payload[k] = Math.round(n);
+          }
+        });
+      }
+      await addInstrument(payload);
       onClose();
     } catch (error) {
       console.error(error);
@@ -110,6 +136,16 @@ const IndustrialWizard = ({ onClose }) => {
                 <input value={form.ubicacion} onChange={e => set('ubicacion', e.target.value)} className="input-metrology w-full pl-12 bg-[var(--background)] text-[var(--text-main)] border-[var(--outline-color)]" placeholder="Laboratorio 04" />
              </div>
            </div>
+           {tenant?.features?.multi_planta === true && (
+             <div>
+               <label className="text-[10px] font-black text-[var(--text-muted)] uppercase tracking-widest mb-2 block">Planta / Sede</label>
+               <select value={form.planta_id} onChange={e => set('planta_id', e.target.value)} className="input-metrology w-full bg-[var(--background)] text-[var(--text-main)] border-[var(--outline-color)]">
+                 {(tenant.plantas || []).map((p) => (
+                   <option key={p.id} value={p.id}>{p.nombre}</option>
+                 ))}
+               </select>
+             </div>
+           )}
         </div>
       );
       case 2: return (
@@ -157,6 +193,33 @@ const IndustrialWizard = ({ onClose }) => {
                ))}
              </div>
            </div>
+           {tenant?.features?.costos_5_anios === true && (
+             <div className="pt-3 border-t border-[var(--outline-color)]/30 space-y-3">
+               <p className="text-[10px] font-black text-[var(--primary)] uppercase tracking-widest">Estructura de Costos (COP)</p>
+               <div className="grid grid-cols-2 gap-3">
+                 <div>
+                   <label className="text-[9px] font-bold text-[var(--text-muted)] uppercase block mb-1">Valor Reposición</label>
+                   <input type="number" min="0" value={form.valor_reposicion} onChange={e => set('valor_reposicion', e.target.value)} className="input-metrology w-full bg-[var(--background)] text-[var(--text-main)] border-[var(--outline-color)]" placeholder="Ej: 2500000" />
+                 </div>
+                 <div>
+                   <label className="text-[9px] font-bold text-[var(--text-muted)] uppercase block mb-1">Costo Calibración Est.</label>
+                   <input type="number" min="0" value={form.costo_calibracion_est} onChange={e => set('costo_calibracion_est', e.target.value)} className="input-metrology w-full bg-[var(--background)] text-[var(--text-main)] border-[var(--outline-color)]" placeholder="Ej: 350000" />
+                 </div>
+                 <div>
+                   <label className="text-[9px] font-bold text-[var(--text-muted)] uppercase block mb-1">Costo Mantenimiento Est.</label>
+                   <input type="number" min="0" value={form.costo_mantenimiento_est} onChange={e => set('costo_mantenimiento_est', e.target.value)} className="input-metrology w-full bg-[var(--background)] text-[var(--text-main)] border-[var(--outline-color)]" placeholder="Ej: 180000" />
+                 </div>
+                 <div>
+                   <label className="text-[9px] font-bold text-[var(--text-muted)] uppercase block mb-1">Costo Verificación Est.</label>
+                   <input type="number" min="0" value={form.costo_verificacion_est} onChange={e => set('costo_verificacion_est', e.target.value)} className="input-metrology w-full bg-[var(--background)] text-[var(--text-main)] border-[var(--outline-color)]" placeholder="Ej: 90000" />
+                 </div>
+                 <div className="col-span-2">
+                   <label className="text-[9px] font-bold text-[var(--text-muted)] uppercase block mb-1">Costo Calificación Est.</label>
+                   <input type="number" min="0" value={form.costo_calificacion_est} onChange={e => set('costo_calificacion_est', e.target.value)} className="input-metrology w-full bg-[var(--background)] text-[var(--text-main)] border-[var(--outline-color)]" placeholder="Ej: 450000" />
+                 </div>
+               </div>
+             </div>
+           )}
         </div>
       );
       case 4: return (

@@ -102,6 +102,14 @@ export default function ClosureModal({ activity, onClose, onFinish }) {
   const [formError, setFormError] = useState('');
 
   // ─── CAMPOS ESPECÍFICOS PARA MANTENIMIENTO ───────────────────────
+  const [subtipoMantenimiento, setSubtipoMantenimiento] = useState(
+    activity?.subtipo_mantenimiento === 'Correctivo' || tipoNorm.includes('correctiv')
+      ? 'Correctivo'
+      : 'Preventivo'
+  );
+  const [costoReal, setCostoReal] = useState(
+    activity?.costo_real !== undefined && activity?.costo_real !== null ? String(activity.costo_real) : ''
+  );
   const [reporteOT, setReporteOT] = useState('');
   const [descripcionTrabajos, setDescripcionTrabajos] = useState('');
   const [estadoOperativo, setEstadoOperativo] = useState('Operativo'); // 'Operativo' | 'En Observación' | 'No Operativo'
@@ -219,6 +227,12 @@ export default function ClosureModal({ activity, onClose, onFinish }) {
       if (!descripcionTrabajos.trim()) {
         missingFields.push('Descripción de trabajos realizados o repuestos');
       }
+      if (subtipoMantenimiento === 'Correctivo') {
+        const parsedCosto = Number(costoReal);
+        if (costoReal === '' || !Number.isFinite(parsedCosto) || parsedCosto < 0) {
+          missingFields.push('Costo Real en COP (>= 0, obligatorio para correctivos)');
+        }
+      }
     } else if (isCalificacion) {
       if (!protocoloNumero.trim() && !file) {
         missingFields.push('Número de Protocolo o adjuntar soporte');
@@ -259,6 +273,9 @@ export default function ClosureModal({ activity, onClose, onFinish }) {
         }
       }
 
+      const parsedCostoReal = Number(costoReal);
+      const safeCostoReal = Number.isFinite(parsedCostoReal) && parsedCostoReal >= 0 ? Math.round(parsedCostoReal) : 0;
+
       if (isMantenimiento) {
         // 🛠️ PAYLOAD LIMPIO DE MANTENIMIENTO TÉCNICO
         await onFinish({
@@ -266,6 +283,8 @@ export default function ClosureModal({ activity, onClose, onFinish }) {
           proveedor_ejecutor: activeLab || 'Taller Técnico Interno de Planta',
           laboratorio_ejecutor: activeLab || 'Taller Técnico Interno de Planta',
           fecha_ejecucion: fechaEjecucion,
+          subtipo_mantenimiento: subtipoMantenimiento,
+          costo_real: safeCostoReal,
           reporte_ot: reporteOT || (file ? file.name.replace(/\.[^/.]+$/, "") : `OT-${Date.now().toString().slice(-6)}`),
           certificado_numero: reporteOT || (file ? file.name.replace(/\.[^/.]+$/, "") : `OT-${Date.now().toString().slice(-6)}`),
           certificado: reporteOT || (file ? file.name.replace(/\.[^/.]+$/, "") : `OT-${Date.now().toString().slice(-6)}`),
@@ -282,6 +301,7 @@ export default function ClosureModal({ activity, onClose, onFinish }) {
           laboratorio_ejecutor: activeLab || 'Laboratorio Metrológico MJM',
           proveedor_ejecutor: activeLab || 'Laboratorio Metrológico MJM',
           fecha_ejecucion: fechaEjecucion,
+          costo_real: safeCostoReal,
           certificado_numero: protocoloNumero || `PROT-${Date.now().toString().slice(-6)}`,
           certificado: protocoloNumero || `PROT-${Date.now().toString().slice(-6)}`,
           certificado_url: certificado_url || null,
@@ -293,6 +313,7 @@ export default function ClosureModal({ activity, onClose, onFinish }) {
       } else {
         // ⚖️ PAYLOAD DE PROTOCOLO METROLÓGICO RIGUROSO (CALIBRACIÓN / VERIFICACIÓN ISO 10012)
         await onFinish({
+          costo_real: safeCostoReal,
           laboratorio: activeLab || 'Laboratorio Metrológico MJM',
           laboratorio_ejecutor: activeLab || 'Laboratorio Metrológico MJM',
           proveedor_ejecutor: activeLab || 'Laboratorio Metrológico MJM',
@@ -610,6 +631,46 @@ export default function ClosureModal({ activity, onClose, onFinish }) {
                   <Wrench size={13} className="text-amber-500" /> Registro de Servicio & Estado Operativo
                 </span>
                 <span className="text-[9px] font-mono text-[var(--text-muted)]">Hoja de Vida</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] block mb-1.5">
+                    Tipo de Mantenimiento *
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {['Preventivo', 'Correctivo'].map((sub) => (
+                      <button
+                        key={sub}
+                        type="button"
+                        onClick={() => setSubtipoMantenimiento(sub)}
+                        className={`h-10 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                          subtipoMantenimiento === sub
+                            ? sub === 'Correctivo'
+                              ? 'bg-red-500/10 border-red-500/50 text-red-700 dark:text-red-300'
+                              : 'bg-amber-500/10 border-amber-500/50 text-amber-700 dark:text-amber-300'
+                            : 'bg-[var(--background)] border-[var(--outline-color)]/40 text-[var(--text-muted)]'
+                        }`}
+                      >
+                        {sub}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] block mb-1.5">
+                    Costo Real (COP) {subtipoMantenimiento === 'Correctivo' ? '*' : '(Opcional)'}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={costoReal}
+                    onChange={(e) => setCostoReal(e.target.value)}
+                    placeholder="Ej: 450000"
+                    className="w-full h-10 px-3 bg-[var(--background)] border border-[var(--outline-color)]/40 rounded-xl text-xs font-mono text-[var(--text-main)] outline-none focus:ring-2 focus:ring-[var(--primary)]/20 focus:border-[var(--primary)] transition-all"
+                  />
+                </div>
               </div>
 
               <div>

@@ -231,6 +231,48 @@ test('Metrology Core: Proyección a 5 Años de Actividades Operativas', async (t
     assert.equal(activities[0].priority, 'high');
     assert.equal(activities[9].is_last_of_5_years, true);
   });
+
+  await t.test('Prioriza codigoMJM sobre codigo y omite planta_id/es_simulado cuando son undefined', () => {
+    const instrument = {
+      nombre: 'Manómetro Patrón',
+      codigoMJM: 'MJM-PRE-001',
+      codigo: 'LEGACY-999',
+      riesgo_operativo: 'Media',
+      rutinas: {
+        calibracion: true,
+        calibracion_fecha_inicial: '2026-05-01',
+        calibracion_frecuencia: 12,
+        calibracion_anos: 1
+      }
+    };
+
+    const activities = buildExpectedActivities('tenant-corp-1', 'inst-101', instrument);
+    assert.equal(activities.length, 1);
+    assert.equal(activities[0].codigoMJM, 'MJM-PRE-001');
+    assert.equal(Object.prototype.hasOwnProperty.call(activities[0], 'planta_id'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(activities[0], 'es_simulado'), false);
+  });
+
+  await t.test('Propaga planta_id y es_simulado cuando están definidos', () => {
+    const instrument = {
+      nombre: 'Torquímetro Naval',
+      codigoMJM: 'ARM-TOR-002',
+      planta_id: 'planta-2',
+      es_simulado: true,
+      riesgo_operativo: 'Alta',
+      rutinas: {
+        calibracion: true,
+        calibracion_fecha_inicial: '2026-06-01',
+        calibracion_frecuencia: 12,
+        calibracion_anos: 1
+      }
+    };
+
+    const activities = buildExpectedActivities('armada-piloto', 'inst-202', instrument);
+    assert.equal(activities.length, 1);
+    assert.equal(activities[0].planta_id, 'planta-2');
+    assert.equal(activities[0].es_simulado, true);
+  });
 });
 
 test('Metrology Core: Cálculo Seguro de Fecha de Rutina (calculateNextRoutineDate)', async (t) => {
