@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { sendPasswordResetEmail } from 'firebase/auth';
+import { auth } from '../config/firebase';
 import { useAuthStore } from '../store/authStore';
 import { useNavigate, Link } from 'react-router-dom';
 import { 
@@ -24,6 +26,8 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [resetMsg, setResetMsg] = useState('');
+  const [resetLoading, setResetLoading] = useState(false);
   
   const login = useAuthStore((state) => state.login);
   const navigate = useNavigate();
@@ -32,6 +36,7 @@ export default function Login() {
     e.preventDefault();
     setLoading(true);
     setError('');
+    setResetMsg('');
     try {
       await login(email, password);
       navigate('/dashboard');
@@ -45,6 +50,26 @@ export default function Login() {
       );
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    const cleanEmail = (email || '').trim().toLowerCase();
+    setError('');
+    setResetMsg('');
+    if (!cleanEmail) {
+      setError('Ingrese primero su correo corporativo para enviar el enlace de recuperación.');
+      return;
+    }
+    setResetLoading(true);
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail);
+      setResetMsg(`Se envió un enlace de restablecimiento a ${cleanEmail}. Revise su bandeja de entrada o spam.`);
+    } catch (err) {
+      console.error('Password reset error:', err);
+      setError('No fue posible enviar el correo de recuperación. Verifique el correo ingresado.');
+    } finally {
+      setResetLoading(false);
     }
   };
 
@@ -151,7 +176,14 @@ export default function Login() {
               <div className="space-y-1.5">
                  <div className="flex justify-between items-center">
                     <label className="text-xs font-semibold text-slate-700">Contraseña</label>
-                    <a href="#" className="text-xs text-slate-500 hover:text-mjm-navy font-medium hover:underline transition-colors">¿Olvidó su contraseña?</a>
+                    <button
+                      type="button"
+                      onClick={handleForgotPassword}
+                      disabled={resetLoading}
+                      className="text-xs text-slate-500 hover:text-mjm-navy font-medium hover:underline transition-colors disabled:opacity-50 cursor-pointer"
+                    >
+                      {resetLoading ? 'Enviando...' : '¿Olvidó su contraseña?'}
+                    </button>
                  </div>
                  <div className="relative group">
                     <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 group-focus-within:text-mjm-navy transition-colors">
@@ -175,6 +207,12 @@ export default function Login() {
                     </button>
                  </div>
               </div>
+
+              {resetMsg && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium rounded-lg flex items-center gap-2">
+                   <ShieldCheck size={15} className="shrink-0 text-emerald-600" /> {resetMsg}
+                </div>
+              )}
 
               {error && (
                 <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs font-medium rounded-lg flex items-center gap-2">
