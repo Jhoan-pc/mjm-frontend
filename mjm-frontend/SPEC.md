@@ -345,7 +345,20 @@ interface PrestamoActivo {
 
 ### 4.6 Módulo: Tablero Kanban Operativo (Control de Flujo WIP & Taller)
 - **Ruta Principal:** `/dashboard/kanban` (Gestión táctica del flujo de trabajo en piso y taller: Programadas, Semana en Curso, En Ejecución Técnica y Vencidas).
-- **Operabilidad:** 100% interactivo. Permite transicionar tarjetas vía Drag & Drop o botones táctiles, abriendo el `ClosureModal` para adjuntar certificados de calibración, emitir dictamen de conformidad ISO 10012 y disparar alertas de mantenimiento correctivo.
+- **Mapeo de Estados (`§3.2`):**
+  - `Programadas (Mes)`: `estado === 'todo'` con `fechaProgramada` dentro de `nextManageRange` (zona horaria `America/Bogota`, sin desfase UTC por `.toISOString()`).
+  - `Semana en Curso`: `estado === 'todo'` con `fechaProgramada` dentro de `weekRange` (Lunes a Domingo local).
+  - `En Ejecución Técnica`: `estado === 'doing' || estado === 'in_progress'`.
+  - `Vencidas / Alerta`: `(estado === 'todo' && fechaProgramada < todayStr) || estado === 'overdue'`.
+  - Ordenamiento seguro nulo: `(a.fechaProgramada || '').localeCompare(b.fechaProgramada || '')`.
+- **Operabilidad & Reprogramación Directa:** 100% interactivo vía Drag & Drop o botones táctiles:
+  - Soltar en `En Ejecución Técnica` (o clic en *Iniciar Actividad*): `estado = 'doing'`.
+  - Soltar en `Semana en Curso`: `estado = 'todo'` y `fechaProgramada = todayStr` (reprograma a hoy para pruebas y gestión semanal).
+  - Soltar en `Programadas (Mes)`: `estado = 'todo'` y, si `fechaProgramada` está fuera de `nextManageRange`, reprograma `fechaProgramada = nextManageRange.startStr`.
+  - Soltar en `Cerradas Recientes` (o clic en *Finalizar / Certificar*): abre `ClosureModal` para adjuntar certificados, emitir dictamen ISO 10012 y disparar correctivos.
+- **Alineación RBAC UI & Cero Fallos Silenciosos:**
+  - `inventoryStore.updateActivityStatus` aplica la regla canónica `isDemo` (`§4.3`), persiste con `updateDoc` en Firestore (`!isDemo`) y, ante cualquier rechazo, **revierte el estado optimista en memoria y propaga el error** para que `KanbanMetrologico.jsx` muestre toast rojo real (prohibido toast de éxito falso o silencio en `catch`).
+  - La UI deshabilita arrastre y botones de acción para `comandante_bi` (solo lectura) y restringe a `operador` / `operador_panol` únicamente a actividades con `tipo === 'Verificación'` en concordancia con `firestore.rules`.
 
 ### 4.7 Módulo Piloto Armada: Pañol de Herramientas & Préstamos (Código de Barras Code128)
 - **Activación:** Visible y accesible **únicamente** cuando `tenant.features?.prestamos_qr === true` o `tenant.features?.herramientas_no_asegurables === true`.

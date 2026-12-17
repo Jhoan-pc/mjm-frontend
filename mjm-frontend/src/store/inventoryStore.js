@@ -19,6 +19,19 @@ import { buildExpectedActivities, calculateMetrologicalCheck } from '../utils/me
 
 export { buildExpectedActivities };
 
+const isCanonicalDemoMode = () => {
+  const { isDemoMode, isSuperAdmin, user, tenant } = useAuthStore.getState();
+  return Boolean(
+    isDemoMode ||
+    (!isSuperAdmin && (
+      user?.rol === 'demo' ||
+      user?.id === 'sandbox-guest-001' ||
+      user?.id === 'sandbox-dev-001' ||
+      tenant?.id === 'sandboxdemo'
+    ))
+  );
+};
+
 // Sincronización real con Firestore (solo para SuperAdmin o Clientes reales)
 const syncActivitiesInFirestore = async (tenantId, instrumentId, instrumentData) => {
   let existingActivities = [];
@@ -165,7 +178,7 @@ export const useInventoryStore = create((set, get) => ({
 
     set({ loading: true });
     const targetTenantId = tenantId || 'sandboxdemo';
-    const isDemo = useAuthStore.getState().isDemoMode;
+    const isDemo = isCanonicalDemoMode();
 
     const q = query(collection(db, 'tenants', targetTenantId, 'inventario_metrologico'));
     
@@ -237,7 +250,7 @@ export const useInventoryStore = create((set, get) => ({
       tenantId = data.tenantId || useAuthStore.getState().tenant?.id || 'sandboxdemo';
     }
 
-    const isDemo = useAuthStore.getState().isDemoMode;
+    const isDemo = isCanonicalDemoMode();
 
     // ⚡ MODO DEMO EFÍMERO: Guardar en memoria de sesión, NO escribir en Firestore
     if (isDemo) {
@@ -308,7 +321,7 @@ export const useInventoryStore = create((set, get) => ({
     }
 
     const targetTenantId = tenantId || 'sandboxdemo';
-    const isDemo = useAuthStore.getState().isDemoMode;
+    const isDemo = isCanonicalDemoMode();
 
     const q = query(
       collection(db, 'activities'), 
@@ -347,7 +360,7 @@ export const useInventoryStore = create((set, get) => ({
 
   // ─── AGREGAR ACTIVIDAD MANUAL ───
   addActivity: async (activityData) => {
-    const isDemo = useAuthStore.getState().isDemoMode;
+    const isDemo = isCanonicalDemoMode();
     const targetTenantId = activityData.tenantId || useAuthStore.getState().tenant?.id || 'sandboxdemo';
 
     if (isDemo) {
@@ -383,7 +396,9 @@ export const useInventoryStore = create((set, get) => ({
 
   // ─── ACTUALIZAR ESTADO DE ACTIVIDAD (EJECUCIÓN METROLÓGICA) ───
   updateActivityStatus: async (activityId, status, extraFields = null) => {
-    const isDemo = useAuthStore.getState().isDemoMode;
+    const isDemo = isCanonicalDemoMode();
+    const prevActivities = get().activities;
+    const prevInstruments = get().instruments;
     const updateData = { estado: status };
     if (extraFields) {
       // Filtrar y omitir campos undefined para proteger la integridad de Firestore
@@ -501,7 +516,7 @@ export const useInventoryStore = create((set, get) => ({
       );
 
       const actRef = doc(db, 'activities', activityId);
-      await setDoc(actRef, cleanUpdateData, { merge: true });
+      await updateDoc(actRef, cleanUpdateData);
       
       if (newLog && instrumentId) {
         const cleanNewLog = Object.fromEntries(
@@ -531,12 +546,14 @@ export const useInventoryStore = create((set, get) => ({
       }
     } catch (e) {
       console.warn("Aviso al actualizar en Firestore:", e.message);
+      set({ activities: prevActivities, instruments: prevInstruments });
+      throw e;
     }
   },
 
   // ─── ACTUALIZAR INSTRUMENTO ───
   updateInstrument: async (tenantId, instrumentId, data) => {
-    const isDemo = useAuthStore.getState().isDemoMode;
+    const isDemo = isCanonicalDemoMode();
 
     if (isDemo) {
       try {
