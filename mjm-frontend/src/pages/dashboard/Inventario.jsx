@@ -384,6 +384,7 @@ const InstrumentCard = ({ inst, onNavigate }) => {
         <img 
           src={inst.imageUrl && !inst.imageUrl.includes('photo-1581091226825') ? inst.imageUrl : imgPlaceholder} 
           alt={inst.nombre} 
+          onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = imgPlaceholder; }}
           className="w-full h-full object-contain transition-transform duration-500 group-hover:scale-105 mix-blend-multiply dark:mix-blend-normal" 
         />
         <div className="absolute inset-0 bg-gradient-to-t from-[var(--surface)] to-transparent opacity-20 pointer-events-none" />
@@ -464,6 +465,7 @@ const PrecisionTableView = ({ instruments, onSelect, onNavigateDetail }) => {
                     <img 
                       src={inst.imageUrl && !inst.imageUrl.includes('photo-1581091226825') ? inst.imageUrl : manometroIndustrial} 
                       alt="" 
+                      onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = manometroIndustrial; }}
                       className="w-full h-full object-contain mix-blend-multiply dark:mix-blend-normal"
                     />
                   </div>
@@ -1217,6 +1219,7 @@ const InstrumentDetailsModal = ({ instrumentId, onClose }) => {
                         className="max-w-full max-h-full object-contain mix-blend-multiply transition-transform duration-300 group-hover/img:scale-105" 
                         src={currentPhotoUrl} 
                         alt={form.nombre || "Instrumento"} 
+                        onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = manometroIndustrial; }}
                       />
                       {isEditing ? (
                         <div className="absolute inset-0 bg-[#0B1326]/75 flex flex-col items-center justify-center text-white opacity-0 group-hover/img:opacity-100 transition-opacity">
@@ -1439,6 +1442,7 @@ const InstrumentDetailsModal = ({ instrumentId, onClose }) => {
                   <img 
                     src={form.imageUrl && !form.imageUrl.includes('photo-1581091226825') ? form.imageUrl : manometroIndustrial} 
                     alt="Principal" 
+                    onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = manometroIndustrial; }}
                     className="max-w-full max-h-full object-contain mix-blend-multiply" 
                   />
                   <div className="absolute top-3 left-3 bg-[#D4AF37] text-slate-900 text-[8px] font-black uppercase tracking-widest px-2.5 py-1 rounded-md shadow-md">

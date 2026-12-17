@@ -193,6 +193,7 @@ export default function DashboardLayout() {
                    <img 
                      src={tenant?.logo_url || mjmLogo} 
                      alt="Logo" 
+                     onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = mjmLogo; }}
                      className="w-full h-full object-contain p-1" 
                    />
                 </div>
@@ -294,6 +295,7 @@ export default function DashboardLayout() {
                   <img 
                     src={tenant?.logo_url || mjmLogo} 
                     alt="Logo" 
+                    onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = mjmLogo; }}
                     className="w-full h-full object-contain p-0.5" 
                   />
                </div>
