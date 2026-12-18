@@ -396,7 +396,7 @@ export default function KanbanMetrologico() {
         .filter(a => a.estado === 'todo' && a.fechaProgramada >= nextManageRange.startStr && a.fechaProgramada <= nextManageRange.endStr && filterFn(a))
         .sort((a, b) => (a.fechaProgramada || '').localeCompare(b.fechaProgramada || '')),
       en_proceso: activities
-        .filter(a => a.estado === 'todo' && a.fechaProgramada >= weekRange.startStr && a.fechaProgramada <= weekRange.endStr && filterFn(a))
+        .filter(a => a.estado === 'todo' && a.fechaProgramada >= todayStr && a.fechaProgramada <= weekRange.endStr && filterFn(a))
         .sort((a, b) => (a.fechaProgramada || '').localeCompare(b.fechaProgramada || '')),
       doing: activities
         .filter(a => (a.estado === 'doing' || a.estado === 'in_progress') && filterFn(a))
@@ -610,7 +610,7 @@ export default function KanbanMetrologico() {
       </div>
 
       {/* --- KANBAN BOARD CONTAINER --- */}
-      <main 
+      <div 
         ref={boardRef}
         onScroll={handleBoardScroll}
         className="flex-1 overflow-x-auto custom-scrollbar snap-x snap-mandatory scroll-smooth pb-4 mt-3"
@@ -674,7 +674,7 @@ export default function KanbanMetrologico() {
             );
           })}
         </div>
-      </main>
+      </div>
 
       {/* TOAST DE NOTIFICACIÓN DE ESTADO */}
       {toast.message && (

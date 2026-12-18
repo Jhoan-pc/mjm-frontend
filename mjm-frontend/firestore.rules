@@ -1,22 +1,27 @@
 rules_version = '2';
 
 // ===============================================================
-// Assumed Data Model (MJM Metrologia / SPEC.md s4.9 v2.0.5)
+// Assumed Data Model (MJM Metrologia / SPEC.md s4.9 v2.0.5 + SPEC_FASE_2_ERP_MJM.md v2.4.1 s4)
 // ===============================================================
 //
 // 1. Root Collection: usuarios/{uid}
 //    - uid: string (matches Firebase Auth UID)
 //    - tenantId: string (assigned tenant ID)
-//    - rol: string ('superadmin' | 'sys_admin' | 'cliente_admin' | 'comandante_bi' | 'operador_panol' | 'operador' | legacy 'admin' | 'cliente_planta' | 'cliente_seccion')
+//    - rol: string ('superadmin' | 'sys_admin' | 'cliente_admin' | 'comandante_bi' | 'operador_panol' | 'operador' | 'mjm_gerente' | 'mjm_admin' | 'mjm_asistente' | 'mjm_apoyo' | 'mjm_contadora' | legacy 'admin' | 'cliente_planta' | 'cliente_seccion')
 //    - isSuperAdmin: bool (optional)
-//    - email, nombre: string (PII - owner or superadmin read only)
+//    - activo: bool (optional, default true)
+//    - fechaExpiracionAcceso: int (optional epoch ms)
+//    - competenciasMagnitudes: list (optional)
+//    - email, nombre: string (PII - owner, superadmin, or MJM mando for mjm-interno read only)
 //
 // 2. Root Collection: tenants/{tenantId}
 //    - nombre: string
-//    - features: map (feature flags: multi_planta, costos_5_anios, panol_herramientas, bi_comando, etc.)
+//    - estadoSuscripcion: string ('activo_saas' | 'gestion_interna_mjm' | etc., optional)
+//    - suscripcion_activa: bool (optional)
+//    - features: map (feature flags: multi_planta, costos_5_anios, panol_herramientas, bi_comando, erp_mjm, etc.)
 //
-// 3. Tenant Subcollections: tenants/{tenantId}/...
-//    - inventario_metrologico/{id}: metrological assets; operador_panol/operador restricted to status/check/loan-lock fields
+// 3. Tenant Subcollections (Fase 1): tenants/{tenantId}/...
+//    - inventario_metrologico/{id}: metrological assets; operador_panol/operador restricted to status/check/loan-lock fields; MJM mando on mjm-interno & shadow tenants
 //    - herramientas_mano/{id}: hand tools catalog managed by tenant admin & operador_panol
 //    - funcionarios/{id}: personnel directory managed by tenant admin & operador_panol
 //    - prestamos/{id}: tool/instrument loans; operador_panol cannot set or alter override_supervisor
@@ -24,21 +29,15 @@ rules_version = '2';
 //    - historial_alertas/{id}: alert audit log; create by isTenantOperatorOrAdmin, operador_panol, or operador; update by isTenantOperatorOrAdmin
 //    - hierarchy/{id}: plant/area hierarchy nodes; write by isTenantOperatorOrAdmin
 //
-// 4. Root Collection: activities/{id}
-//    - tenantId: string (required for tenant isolation)
-//    - tipo: string (operador_panol/operador restricted to 'Verificación')
+// 4. Tenant Subcollections (Fase 2 ERP MJM): tenants/mjm-interno/erp_*
+//    - erp_catalogo_servicios, erp_clientes, erp_oportunidades, erp_cotizaciones, erp_oferta_eventos,
+//      erp_ordenes_servicio, erp_equipos_os, erp_mantenimientos, erp_temperatura_lab,
+//      erp_inventario_lab, erp_movimientos_inventario, erp_remisiones_logisticas, erp_excepciones,
+//      erp_hitos_os, erp_movimientos_caja, erp_gastos_campo, erp_lotes_siigo, erp_proveedores,
+//      erp_listado_maestro, erp_actas_reunion, erp_simulaciones_aseguramiento,
+//      erp_config/{docId}, erp_counters/{tipo}
 //
-// 5. Root Collection: hierarchy/{id}
-//    - tenantId: string (required for tenant isolation)
-//
-// 6. Root Collection: leads_demo/{id}, chatbot_submissions/{id}
-//    - Public create with field count bounds (1..20); read/update/delete superadmin only
-//
-// 7. Root Collection: content/{docId}
-//    - Public read only for docId == 'landing'; authenticated read for others; write superadmin only
-//
-// 8. Root Collection: mail/{id}
-//    - Trigger Email queue; authenticated create by positive whitelist (isTenantOperatorOrAdmin, operador_panol, operador); read/update/delete superadmin only
+// 5. Root Collections: activities/{id}, hierarchy/{id}, leads_demo/{id}, chatbot_submissions/{id}, content/{docId}, mail/{id}, system_telemetry_errors/{id}
 //
 // ===============================================================
 
@@ -114,6 +113,109 @@ service cloud.firestore {
     }
 
     // ===============================================================
+    // Fase 2 ERP MJM Helpers (§4.1)
+    // ===============================================================
+
+    function isActiveUser() {
+      return userDocExists()
+        && getUserDoc().get('activo', true) != false
+        && (getUserDoc().get('fechaExpiracionAcceso', null) == null
+            || (getUserDoc().get('fechaExpiracionAcceso', 0) is int
+                && getUserDoc().get('fechaExpiracionAcceso', 0) >= request.time.toMillis()));
+    }
+
+    function isMjmRole(r) {
+      return isActiveUser() && userTenantId() == 'mjm-interno' && userRole() == r;
+    }
+
+    function isMjmGerente() {
+      return isMjmRole('mjm_gerente');
+    }
+
+    function isMjmAdmin() {
+      return isMjmRole('mjm_admin');
+    }
+
+    function isMjmAsistente() {
+      return isMjmRole('mjm_asistente');
+    }
+
+    function isMjmApoyo() {
+      return isMjmRole('mjm_apoyo');
+    }
+
+    function isMjmContadora() {
+      return isMjmRole('mjm_contadora');
+    }
+
+    function isMjmStaff() {
+      return isActiveUser()
+        && userTenantId() == 'mjm-interno'
+        && userRole() in ['mjm_gerente', 'mjm_admin', 'mjm_asistente', 'mjm_apoyo', 'mjm_contadora'];
+    }
+
+    function isSuplenteGerenteActivo() {
+      return isMjmAdmin()
+        && exists(/databases/$(database)/documents/tenants/mjm-interno/erp_config/parametros)
+        && get(/databases/$(database)/documents/tenants/mjm-interno/erp_config/parametros).data.get('modoAusenciaGerente', false) == true
+        && get(/databases/$(database)/documents/tenants/mjm-interno/erp_config/parametros).data.get('gerenteSuplenteUid', null) == request.auth.uid
+        && get(/databases/$(database)/documents/tenants/mjm-interno/erp_config/parametros).data.get('suplenciaHastaEpochMs', 0) is int
+        && get(/databases/$(database)/documents/tenants/mjm-interno/erp_config/parametros).data.get('suplenciaHastaEpochMs', 0) >= request.time.toMillis();
+    }
+
+    function isMjmDireccion() {
+      return isSuperAdmin() || isMjmGerente() || isSuplenteGerenteActivo();
+    }
+
+    function isMjmMando() {
+      return isSuperAdmin() || isMjmGerente() || isMjmAdmin();
+    }
+
+    function onlyKeys(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    function nonNeg(f) {
+      return !(f in request.resource.data) || (request.resource.data[f] is number && request.resource.data[f] >= 0);
+    }
+
+    function tenantSubsActive(t) {
+      return t.get('estadoSuscripcion', null) == 'activo_saas'
+        || (t.get('estadoSuscripcion', null) == null && t.get('suscripcion_activa', true) != false);
+    }
+
+    function isTenantSubscriptionActive(tenantId) {
+      return exists(/databases/$(database)/documents/tenants/$(tenantId))
+        && tenantSubsActive(get(/databases/$(database)/documents/tenants/$(tenantId)).data);
+    }
+
+    function belongsToActiveTenant(tenantId) {
+      return isSignedIn() && (
+        isSuperAdmin() ||
+        (isMjmStaff() && tenantId == 'mjm-interno') ||
+        (isActiveUser() && userTenantId() != null && userTenantId() == tenantId && isTenantSubscriptionActive(tenantId))
+      );
+    }
+
+    function isShadowOrMjmTenant(tenantId) {
+      return tenantId == 'mjm-interno'
+        || (exists(/databases/$(database)/documents/tenants/$(tenantId))
+            && get(/databases/$(database)/documents/tenants/$(tenantId)).data.get('estadoSuscripcion', null) == 'gestion_interna_mjm');
+    }
+
+    function isValidOsStandardTransition() {
+      return request.resource.data.estado == resource.data.estado
+        || (resource.data.estado == '2_programada'
+            && request.resource.data.estado == '3_en_ejecucion'
+            && (resource.data.lineaNegocio != 'mantenimiento' || request.resource.data.get('descargoMantenimientoFirmado', false) == true))
+        || (resource.data.estado == '3_en_ejecucion'
+            && request.resource.data.estado == '4_pendiente_liberacion'
+            && (resource.data.get('esSubcontratada', false) != true || request.resource.data.get('certificadoExternoRecibido', false) == true))
+        || (resource.data.estado in ['2_programada', '3_en_ejecucion', '4_pendiente_liberacion']
+            && request.resource.data.estado == 'bloqueada_excepcion');
+    }
+
+    // ===============================================================
     // Payload Validation Helpers
     // ===============================================================
 
@@ -148,79 +250,470 @@ service cloud.firestore {
     // ===============================================================
 
     match /tenants/{tenantId} {
-      allow read: if (isSignedIn() && (isSuperAdmin() || userTenantId() == tenantId)) || tenantId == 'sandboxdemo';
-      allow write: if isSuperAdmin();
+      allow read: if isSuperAdmin()
+                  || isMjmGerente()
+                  || isMjmAdmin()
+                  || (isMjmStaff() && tenantId == 'mjm-interno')
+                  || (resource != null && isActiveUser() && belongsToTenant(tenantId) && tenantSubsActive(resource.data))
+                  || tenantId == 'sandboxdemo';
+      allow create, delete: if isSuperAdmin();
+      allow update: if isSuperAdmin() || (
+        isMjmGerente() &&
+        tenantId != 'mjm-interno' &&
+        resource.data.get('estadoSuscripcion', null) == 'gestion_interna_mjm' &&
+        request.resource.data.estadoSuscripcion in ['gestion_interna_mjm', 'activo_saas'] &&
+        onlyKeys(['estadoSuscripcion', 'suscripcion_activa', 'features', 'updatedAt'])
+      );
+
+      // ---------------------------------------------------------------
+      // Fase 1 Subcollections
+      // ---------------------------------------------------------------
 
       match /inventario_metrologico/{id} {
-        allow read: if belongsToTenant(tenantId) || tenantId == 'sandboxdemo';
-        allow create: if belongsToTenant(tenantId) &&
-                         isTenantOperatorOrAdmin() &&
-                         isReasonablePayload(100);
-        allow update: if belongsToTenant(tenantId) &&
-                         isReasonablePayload(100) && (
-                           isTenantOperatorOrAdmin() ||
-                           (isOperadorPanol() && isValidInstrumentUpdateForPanol()) ||
-                           (isOperador() && isValidInstrumentUpdateForOperador())
-                         );
-        allow delete: if isTenantAdmin() && belongsToTenant(tenantId);
+        allow read: if belongsToActiveTenant(tenantId) || tenantId == 'sandboxdemo' || (isMjmMando() && (tenantId == 'mjm-interno' || get(/databases/$(database)/documents/tenants/$(tenantId)).data.get('estadoSuscripcion', null) == 'gestion_interna_mjm'));
+        allow create: if isReasonablePayload(100) && (
+          (belongsToActiveTenant(tenantId) && isTenantOperatorOrAdmin()) ||
+          (isMjmMando() && isShadowOrMjmTenant(tenantId))
+        );
+        allow update: if isReasonablePayload(100) && (
+          (belongsToActiveTenant(tenantId) && (
+            isTenantOperatorOrAdmin() ||
+            (isOperadorPanol() && isValidInstrumentUpdateForPanol()) ||
+            (isOperador() && isValidInstrumentUpdateForOperador())
+          )) ||
+          (isMjmMando() && isShadowOrMjmTenant(tenantId))
+        );
+        allow delete: if (isTenantAdmin() && belongsToActiveTenant(tenantId)) ||
+                         (isMjmMando() && isShadowOrMjmTenant(tenantId));
       }
 
       match /herramientas_mano/{id} {
-        allow read: if belongsToTenant(tenantId) || tenantId == 'sandboxdemo';
-        allow create, update: if belongsToTenant(tenantId) &&
+        allow read: if belongsToActiveTenant(tenantId) || tenantId == 'sandboxdemo';
+        allow create, update: if belongsToActiveTenant(tenantId) &&
                                  (isTenantAdmin() || isOperadorPanol()) &&
                                  isReasonablePayload(80);
-        allow delete: if isTenantAdmin() && belongsToTenant(tenantId);
+        allow delete: if isTenantAdmin() && belongsToActiveTenant(tenantId);
       }
 
       match /funcionarios/{id} {
-        allow read: if belongsToTenant(tenantId) || tenantId == 'sandboxdemo';
-        allow create, update: if belongsToTenant(tenantId) &&
+        allow read: if belongsToActiveTenant(tenantId) || tenantId == 'sandboxdemo';
+        allow create, update: if belongsToActiveTenant(tenantId) &&
                                  (isTenantAdmin() || isOperadorPanol()) &&
                                  isReasonablePayload(60);
-        allow delete: if isTenantAdmin() && belongsToTenant(tenantId);
+        allow delete: if isTenantAdmin() && belongsToActiveTenant(tenantId);
       }
 
       match /prestamos/{id} {
-        allow read: if belongsToTenant(tenantId) || tenantId == 'sandboxdemo';
-        allow create: if belongsToTenant(tenantId) &&
+        allow read: if belongsToActiveTenant(tenantId) || tenantId == 'sandboxdemo';
+        allow create: if belongsToActiveTenant(tenantId) &&
                          isReasonablePayload(60) && (
                            isTenantAdmin() ||
                            (isOperadorPanol() && (!('override_supervisor' in request.resource.data) || request.resource.data.override_supervisor == null))
                          );
-        allow update: if belongsToTenant(tenantId) &&
+        allow update: if belongsToActiveTenant(tenantId) &&
                          isReasonablePayload(60) && (
                            isTenantAdmin() ||
                            (isOperadorPanol() && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['override_supervisor']))
                          );
-        allow delete: if isTenantAdmin() && belongsToTenant(tenantId);
+        allow delete: if isTenantAdmin() && belongsToActiveTenant(tenantId);
       }
 
       match /laboratorios/{id} {
-        allow read: if belongsToTenant(tenantId) || tenantId == 'sandboxdemo';
-        allow create, update: if belongsToTenant(tenantId) &&
+        allow read: if belongsToActiveTenant(tenantId) || tenantId == 'sandboxdemo';
+        allow create, update: if belongsToActiveTenant(tenantId) &&
                                  isTenantOperatorOrAdmin() &&
                                  isReasonablePayload(60);
-        allow delete: if isTenantAdmin() && belongsToTenant(tenantId);
+        allow delete: if isTenantAdmin() && belongsToActiveTenant(tenantId);
       }
 
       match /historial_alertas/{id} {
-        allow read: if belongsToTenant(tenantId) || tenantId == 'sandboxdemo';
-        allow create: if belongsToTenant(tenantId) &&
+        allow read: if belongsToActiveTenant(tenantId) || tenantId == 'sandboxdemo';
+        allow create: if belongsToActiveTenant(tenantId) &&
                          (isTenantOperatorOrAdmin() || isOperadorPanol() || isOperador()) &&
                          isReasonablePayload(60);
-        allow update: if belongsToTenant(tenantId) &&
+        allow update: if belongsToActiveTenant(tenantId) &&
                          isTenantOperatorOrAdmin() &&
                          isReasonablePayload(60);
-        allow delete: if isTenantAdmin() && belongsToTenant(tenantId);
+        allow delete: if isTenantAdmin() && belongsToActiveTenant(tenantId);
       }
 
       match /hierarchy/{id} {
-        allow read: if belongsToTenant(tenantId) || tenantId == 'sandboxdemo';
-        allow create, update: if belongsToTenant(tenantId) &&
+        allow read: if belongsToActiveTenant(tenantId) || tenantId == 'sandboxdemo';
+        allow create, update: if belongsToActiveTenant(tenantId) &&
                                  isTenantOperatorOrAdmin() &&
                                  isReasonablePayload(60);
-        allow delete: if isTenantAdmin() && belongsToTenant(tenantId);
+        allow delete: if isTenantAdmin() && belongsToActiveTenant(tenantId);
+      }
+
+      // ---------------------------------------------------------------
+      // Fase 2 ERP MJM Subcollections (tenants/mjm-interno/erp_*)
+      // ---------------------------------------------------------------
+
+      match /erp_catalogo_servicios/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmStaff());
+        allow create, update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('precioBaseCOP') && nonNeg('precioBasePadreCOP') && nonNeg('precioHijoCOP') && nonNeg('costoBaseEstCOP')
+          && (isSuperAdmin() || isMjmMando());
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_clientes/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmStaff());
+        allow create: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && (isSuperAdmin() || isMjmMando() || isMjmAsistente());
+        allow update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && (
+            isSuperAdmin() ||
+            isMjmMando() ||
+            isMjmAsistente() ||
+            (isMjmContadora() && onlyKeys(['sincronizadoSiigo', 'updatedAt']))
+          );
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_oportunidades/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmStaff());
+        allow create: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('valorEstimadoCOP')
+          && (isSuperAdmin() || ((isMjmMando() || isMjmAsistente()) && request.resource.data.estado == 'captada'));
+        allow update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('valorEstimadoCOP')
+          && (
+            isSuperAdmin() ||
+            isMjmDireccion() ||
+            (isMjmAsistente() && request.resource.data.estado == resource.data.estado) ||
+            (isMjmAdmin() && (
+              request.resource.data.estado == resource.data.estado ||
+              (resource.data.estado == 'captada' && request.resource.data.estado == 'calificada') ||
+              (resource.data.estado == 'calificada' && request.resource.data.estado == 'cotizada' && request.resource.data.get('cotizacionId', '') != '') ||
+              (resource.data.estado == 'cotizada' && request.resource.data.estado == 'aceptada') ||
+              (resource.data.estado in ['captada', 'calificada', 'cotizada'] && request.resource.data.estado == 'perdida' && request.resource.data.get('motivoCierrePerdida', '') != '')
+            ))
+          );
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_cotizaciones/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && (isMjmGerente() || isMjmAdmin() || isMjmContadora()));
+        allow create: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('subtotalCOP') && nonNeg('valorDescuentoCOP') && nonNeg('baseNetaCOP') && nonNeg('ivaCOP') && nonNeg('totalCOP') && nonNeg('costoEstimadoCOP')
+          && request.resource.data.descuentoPct is number && request.resource.data.descuentoPct >= 0 && request.resource.data.descuentoPct <= 100
+          && request.resource.data.ivaPct in [0, 19]
+          && request.resource.data.validezDias is number && request.resource.data.validezDias >= 1
+          && request.resource.data.subtotalCOP >= request.resource.data.valorDescuentoCOP
+          && (isSuperAdmin() || (isMjmMando() && request.resource.data.estado == 'borrador'));
+        allow update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('subtotalCOP') && nonNeg('valorDescuentoCOP') && nonNeg('baseNetaCOP') && nonNeg('ivaCOP') && nonNeg('totalCOP') && nonNeg('costoEstimadoCOP')
+          && request.resource.data.descuentoPct is number && request.resource.data.descuentoPct >= 0 && request.resource.data.descuentoPct <= 100
+          && request.resource.data.ivaPct in [0, 19]
+          && request.resource.data.validezDias is number && request.resource.data.validezDias >= 1
+          && request.resource.data.subtotalCOP >= request.resource.data.valorDescuentoCOP
+          && (
+            isSuperAdmin() ||
+            (isMjmDireccion() && (resource.data.estado != 'aceptada' || onlyKeys(['osId', 'updatedAt']))) ||
+            (isMjmAdmin() && resource.data.estado != 'aceptada' && (
+              request.resource.data.estado == resource.data.estado ||
+              (resource.data.estado == 'borrador' && request.resource.data.estado == 'pendiente_aprobacion') ||
+              (resource.data.estado == 'enviada' && request.resource.data.estado in ['borrador', 'aceptada', 'rechazada', 'vencida']) ||
+              (resource.data.estado in ['borrador', 'pendiente_aprobacion']
+                && request.resource.data.estado == 'enviada'
+                && exists(/databases/$(database)/documents/tenants/mjm-interno/erp_config/parametros)
+                && request.resource.data.descuentoPct >= 0
+                && request.resource.data.descuentoPct <= get(/databases/$(database)/documents/tenants/mjm-interno/erp_config/parametros).data.get('umbralDescuentoSinGerenciaPct', 0)
+                && 'hojaCosteo' in request.resource.data
+                && request.resource.data.hojaCosteo is map
+                && request.resource.data.hojaCosteo.get('semaforoMargen', '') == 'verde'
+                && request.resource.data.hojaCosteo.get('modoNegociacionMacro', false) == false)
+            ))
+          );
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_oferta_eventos/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmStaff());
+        allow create, update: if false;
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_ordenes_servicio/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmStaff());
+        allow create: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('subtotalOSCOP') && nonNeg('descuentoOSCOP') && nonNeg('baseNetaOSCOP') && nonNeg('ivaOSCOP') && nonNeg('totalOSCOP') && nonNeg('costoPresupuestadoCOP')
+          && (isSuperAdmin() || isMjmMando());
+        allow update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('subtotalOSCOP') && nonNeg('descuentoOSCOP') && nonNeg('baseNetaOSCOP') && nonNeg('ivaOSCOP') && nonNeg('totalOSCOP') && nonNeg('costoPresupuestadoCOP')
+          && (
+            isSuperAdmin() ||
+            isMjmDireccion() ||
+            (isMjmAdmin()
+              && onlyKeys(['estado', 'estadoPrevio', 'motivoBloqueo', 'bloqueadaDesdeAt', 'prioridad', 'responsableAsignadoUid', 'fechaCompromiso', 'ordenCompraCliente', 'cotizacionId', 'pendienteLegalizacionOC', 'items', 'subtotalOSCOP', 'descuentoOSCOP', 'baseNetaOSCOP', 'ivaOSCOP', 'totalOSCOP', 'costoPresupuestadoCOP', 'requierePagoPrevioEntrega', 'estadoPago', 'siigoFacturaNum', 'esUrgente', 'esSubcontratada', 'proveedorId', 'proveedorExternoNombre', 'condicionPagoProveedor', 'pagoProveedorEstado', 'certificadoExternoRecibido', 'patronesMjmIds', 'observaciones', 'updatedAt'])
+              && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['items', 'subtotalOSCOP', 'descuentoOSCOP', 'baseNetaOSCOP', 'ivaOSCOP', 'totalOSCOP', 'costoPresupuestadoCOP']) || resource.data.get('pendienteLegalizacionOC', false) == true)
+              && (
+                isValidOsStandardTransition() ||
+                (resource.data.estado == '1_apertura' && request.resource.data.estado == '2_programada') ||
+                (resource.data.estado == '5_liberada' && request.resource.data.estado == '6_entregada_cerrada' && (!resource.data.get('requierePagoPrevioEntrega', false) || resource.data.get('estadoPago', '') == 'pagado_total'))
+              )) ||
+            (isMjmAsistente()
+              && onlyKeys(['descargoMantenimientoFirmado', 'descargoUrl', 'firmaIngresoUrl', 'firmaEntregaUrl', 'actaIngresoNum', 'entregaFisicaAt', 'entregaDocumentalAt', 'actaEntregaNum', 'certificadoExternoRecibido', 'estado', 'estadoPrevio', 'motivoBloqueo', 'bloqueadaDesdeAt', 'updatedAt'])
+              && (
+                isValidOsStandardTransition() ||
+                (resource.data.estado == '5_liberada' && request.resource.data.estado == '6_entregada_cerrada' && (!resource.data.get('requierePagoPrevioEntrega', false) || resource.data.get('estadoPago', '') == 'pagado_total'))
+              )) ||
+            (isMjmApoyo()
+              && onlyKeys(['ejecutadoPorUid', 'estado', 'estadoPrevio', 'motivoBloqueo', 'bloqueadaDesdeAt', 'observaciones', 'updatedAt'])
+              && (!('ejecutadoPorUid' in request.resource.data.diff(resource.data).affectedKeys()) || request.resource.data.ejecutadoPorUid == request.auth.uid)
+              && isValidOsStandardTransition()) ||
+            (isMjmContadora()
+              && onlyKeys(['loteSiigoId', 'siigoFacturaNum', 'estadoPago', 'pagoProveedorEstado', 'updatedAt'])
+              && (!('estadoPago' in request.resource.data.diff(resource.data).affectedKeys()) || request.resource.data.estadoPago in ['parcial', 'pagado_total']))
+          );
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_equipos_os/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmStaff());
+        allow create: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && (isSuperAdmin() || isMjmMando() || isMjmAsistente() || isMjmApoyo());
+        allow update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && (isSuperAdmin() || isMjmDireccion() || ((isMjmAdmin() || isMjmAsistente() || isMjmApoyo()) && request.resource.data.get('estadoEquipo', '') != 'liberado'));
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_mantenimientos/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmStaff());
+        allow create: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('costoTotalCOP')
+          && (isSuperAdmin() || isMjmMando() || isMjmAsistente() || isMjmApoyo());
+        allow update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('costoTotalCOP')
+          && (isSuperAdmin() || isMjmDireccion() || ((isMjmAdmin() || isMjmAsistente() || isMjmApoyo()) && request.resource.data.get('estadoEquipo', '') != 'liberado'));
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_temperatura_lab/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmStaff());
+        allow create: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && (isSuperAdmin() || isMjmMando() || isMjmAsistente() || isMjmApoyo());
+        allow update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && (isSuperAdmin() || isMjmDireccion() || ((isMjmAdmin() || isMjmAsistente() || isMjmApoyo()) && request.resource.data.get('estadoEquipo', '') != 'liberado'));
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_inventario_lab/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmStaff());
+        allow create: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('costoUnitarioPromedioCOP') && nonNeg('stockActual') && nonNeg('stockReservado') && nonNeg('stockEnDemo')
+          && (isSuperAdmin() || isMjmMando());
+        allow update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('costoUnitarioPromedioCOP') && nonNeg('stockActual') && nonNeg('stockReservado') && nonNeg('stockEnDemo')
+          && (isSuperAdmin() || isMjmMando() || isMjmAsistente() || isMjmApoyo());
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_movimientos_inventario/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmStaff());
+        allow create: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('costoUnitarioCOP') && nonNeg('costoTotalCOP')
+          && (isSuperAdmin() || ((isMjmMando() || isMjmAsistente() || isMjmApoyo()) && request.resource.data.cantidad is number && request.resource.data.cantidad > 0));
+        allow update: if false;
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_remisiones_logisticas/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmStaff());
+        allow create: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && (
+            isSuperAdmin() || (
+              (isMjmMando() || isMjmAsistente() || isMjmApoyo()) &&
+              (!(request.resource.data.get('tipo', '') in ['salida_subcontratacion', 'despacho_muestra_demo']) ||
+                ('fotosSalidaUrls' in request.resource.data && request.resource.data.fotosSalidaUrls is list && request.resource.data.fotosSalidaUrls.size() >= 1)) &&
+              (!(request.resource.data.get('tipo', '') in ['retorno_subcontratacion', 'retorno_muestra_demo']) ||
+                ('fotosRetornoUrls' in request.resource.data && request.resource.data.fotosRetornoUrls is list && request.resource.data.fotosRetornoUrls.size() >= 1))
+            )
+          );
+        allow update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && (isSuperAdmin() || isMjmMando() || isMjmAsistente());
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_excepciones/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmStaff());
+        allow create: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && (isSuperAdmin() || (isMjmStaff() && request.resource.data.estado == 'abierta'));
+        allow update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && (
+            isSuperAdmin() ||
+            isMjmDireccion() ||
+            (isMjmStaff() && onlyKeys(['descripcion', 'estado', 'updatedAt']) && request.resource.data.estado in ['abierta', 'en_tratamiento'])
+          );
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_hitos_os/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmStaff());
+        allow create: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('montoHitoCOP')
+          && (isSuperAdmin() || isMjmMando());
+        allow update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('montoHitoCOP')
+          && (
+            isSuperAdmin() ||
+            isMjmDireccion() ||
+            (isMjmAdmin() && request.resource.data.get('estado', '') != 'aprobado_cliente') ||
+            (isMjmContadora() && onlyKeys(['loteSiigoId', 'siigoFacturaNum', 'updatedAt'])) ||
+            ((isMjmAsistente() || isMjmApoyo()) && onlyKeys(['estado', 'evidenciaUrl', 'updatedAt']) && request.resource.data.estado in ['pendiente', 'en_curso'])
+          );
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_movimientos_caja/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && (isMjmGerente() || isMjmAdmin() || isMjmContadora()));
+        allow create, update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('montoEsperadoCOP') && nonNeg('montoPagadoCOP') && nonNeg('saldoPendienteCOP') && nonNeg('ivaMovimientoCOP') && nonNeg('retencionesSiigoCOP') && nonNeg('notaCreditoBaseExIvaCOP')
+          && (
+            isSuperAdmin() || (
+              (isMjmGerente() || isMjmAdmin() || isMjmContadora()) &&
+              request.resource.data.montoEsperadoCOP is number && request.resource.data.montoEsperadoCOP > 0 &&
+              request.resource.data.montoPagadoCOP is number && request.resource.data.montoPagadoCOP >= 0 &&
+              request.resource.data.montoPagadoCOP <= request.resource.data.montoEsperadoCOP
+            )
+          );
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_gastos_campo/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && (isMjmGerente() || isMjmAdmin() || isMjmContadora() || (isMjmStaff() && resource.data.registradoPorUid == request.auth.uid)));
+        allow create: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('montoCOP')
+          && (
+            isSuperAdmin() || (
+              isMjmStaff() &&
+              request.resource.data.montoCOP is number && request.resource.data.montoCOP > 0 &&
+              request.resource.data.estado == 'registrado' &&
+              request.resource.data.registradoPorUid == request.auth.uid
+            )
+          );
+        allow update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('montoCOP')
+          && (isSuperAdmin() || isMjmGerente() || isMjmAdmin() || isMjmContadora());
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_lotes_siigo/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && (isMjmGerente() || isMjmAdmin() || isMjmContadora()));
+        allow create: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('totalCOP') && nonNeg('baseGravableExIvaCOP') && nonNeg('ivaCOP')
+          && (
+            isSuperAdmin() || (
+              (isMjmGerente() || isMjmAdmin() || isMjmContadora()) &&
+              request.resource.data.cantidadFilas is int &&
+              request.resource.data.cantidadFilas > 0 &&
+              request.resource.data.cantidadFilas <= 500
+            )
+          );
+        allow update: if false;
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_proveedores/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmStaff());
+        allow create: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && (
+            isSuperAdmin() ||
+            (isMjmMando() && request.resource.data.estadoAprobacion == 'aprobado') ||
+            (isMjmAsistente() && request.resource.data.activo == false && request.resource.data.estadoAprobacion == 'pendiente_aprobacion')
+          );
+        allow update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && (isSuperAdmin() || isMjmMando());
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_listado_maestro/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmStaff());
+        allow create, update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && (isSuperAdmin() || isMjmMando());
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_actas_reunion/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmMando());
+        allow create, update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && (isSuperAdmin() || isMjmMando());
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_simulaciones_aseguramiento/{id} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmMando());
+        allow create, update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('escenarioActualCOP') && nonNeg('escenarioAcuerdoMjmCOP') && nonNeg('escenarioOptimizadoCOP') && nonNeg('ahorro5AniosCOP') && nonNeg('correctivosActualesCOP') && nonNeg('rutinasActualesCOP')
+          && (isSuperAdmin() || isMjmMando());
+        allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
+      }
+
+      match /erp_config/{docId} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmStaff());
+        allow create, update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && nonNeg('umbralCompraAdminSinGerenciaCOP') && nonNeg('umbralCompraAsistenteCOP') && nonNeg('tarifaLicenciaSaasMensualCOP') && nonNeg('costoVerificacionDefaultSiFaltaCOP')
+          && (isSuperAdmin() || isMjmGerente());
+        allow delete: if false;
+      }
+
+      match /erp_counters/{tipo} {
+        allow read: if isSuperAdmin() || (tenantId == 'mjm-interno' && isMjmStaff());
+        allow create: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && (
+            isSuperAdmin() || (
+              (isMjmMando() || isMjmAsistente() || (isMjmApoyo() && tipo in ['REM', 'MANT'])) &&
+              request.resource.data.keys().hasOnly(['prefijo', 'valor', 'updatedAt']) &&
+              request.resource.data.valor is int &&
+              request.resource.data.valor >= 1
+            )
+          );
+        allow update: if tenantId == 'mjm-interno'
+          && isReasonablePayload(80)
+          && (
+            isSuperAdmin() || (
+              (isMjmMando() || isMjmAsistente() || (isMjmApoyo() && tipo in ['REM', 'MANT'])) &&
+              onlyKeys(['valor', 'updatedAt']) &&
+              request.resource.data.valor == resource.data.valor + 1
+            )
+          );
+        allow delete: if false;
       }
     }
 
@@ -229,23 +722,56 @@ service cloud.firestore {
     // ===============================================================
 
     match /activities/{id} {
-      allow read: if (isSignedIn() && (isSuperAdmin() || resource.data.tenantId == userTenantId())) ||
+      allow read: if (isSignedIn() && (
+                       isSuperAdmin() ||
+                       (isMjmMando() && resource.data.tenantId is string && (resource.data.tenantId == 'mjm-interno' || get(/databases/$(database)/documents/tenants/$(resource.data.tenantId)).data.get('estadoSuscripcion', null) == 'gestion_interna_mjm')) ||
+                       (resource.data.tenantId is string && belongsToActiveTenant(resource.data.tenantId))
+                     )) ||
                      resource.data.tenantId == 'sandboxdemo';
       allow create: if isSignedIn() &&
-                       isReasonablePayload(80) &&
-                       (isSuperAdmin() || request.resource.data.tenantId == userTenantId()) &&
-                       (isTenantOperatorOrAdmin() || ((isOperadorPanol() || isOperador()) && request.resource.data.tipo == 'Verificación'));
+                       isReasonablePayload(80) && (
+                         isSuperAdmin() ||
+                         (request.resource.data.tenantId is string &&
+                          belongsToActiveTenant(request.resource.data.tenantId) &&
+                          (isTenantOperatorOrAdmin() || ((isOperadorPanol() || isOperador()) && request.resource.data.tipo == 'Verificación'))) ||
+                         (isMjmMando() && request.resource.data.tenantId is string && isShadowOrMjmTenant(request.resource.data.tenantId))
+                       );
       allow update: if isSignedIn() &&
-                       isReasonablePayload(80) &&
-                       (isSuperAdmin() || (resource.data.tenantId == userTenantId() && request.resource.data.tenantId == userTenantId())) &&
-                       (isTenantOperatorOrAdmin() || ((isOperadorPanol() || isOperador()) && resource.data.tipo == 'Verificación' && request.resource.data.tipo == 'Verificación'));
-      allow delete: if isSignedIn() &&
-                       (isSuperAdmin() || (isTenantAdmin() && resource.data.tenantId == userTenantId()));
+                       isReasonablePayload(80) && (
+                         isSuperAdmin() ||
+                         (resource.data.tenantId is string &&
+                          request.resource.data.tenantId == resource.data.tenantId &&
+                          belongsToActiveTenant(resource.data.tenantId) &&
+                          (isTenantOperatorOrAdmin() || ((isOperadorPanol() || isOperador()) && resource.data.tipo == 'Verificación' && request.resource.data.tipo == 'Verificación'))) ||
+                         (isMjmMando() && resource.data.tenantId is string && isShadowOrMjmTenant(resource.data.tenantId) && request.resource.data.tenantId == resource.data.tenantId)
+                       );
+      allow delete: if isSignedIn() && (
+                       isSuperAdmin() ||
+                       (isTenantAdmin() && resource.data.tenantId is string && belongsToActiveTenant(resource.data.tenantId)) ||
+                       (isMjmMando() && resource.data.tenantId is string && isShadowOrMjmTenant(resource.data.tenantId))
+                     );
     }
 
     match /usuarios/{uid} {
-      allow read: if isSignedIn() && (request.auth.uid == uid || isSuperAdmin());
-      allow write: if isSuperAdmin();
+      allow read: if isSignedIn() && (
+                    request.auth.uid == uid ||
+                    isSuperAdmin() ||
+                    ((isMjmGerente() || isMjmAdmin()) && resource.data.tenantId == 'mjm-interno')
+                  );
+      allow create, delete: if isSuperAdmin();
+      allow update: if isSuperAdmin() || (
+                      isMjmGerente() &&
+                      resource.data.tenantId == 'mjm-interno' &&
+                      resource.data.get('isSuperAdmin', false) != true &&
+                      resource.data.rol in ['mjm_admin', 'mjm_asistente', 'mjm_apoyo', 'mjm_contadora'] &&
+                      onlyKeys(['activo', 'fechaExpiracionAcceso', 'competenciasMagnitudes', 'updatedAt'])
+                    ) || (
+                      isMjmAdmin() &&
+                      resource.data.tenantId == 'mjm-interno' &&
+                      resource.data.get('isSuperAdmin', false) != true &&
+                      resource.data.rol in ['mjm_asistente', 'mjm_apoyo', 'mjm_contadora'] &&
+                      onlyKeys(['activo', 'fechaExpiracionAcceso', 'competenciasMagnitudes', 'updatedAt'])
+                    );
     }
 
     match /leads_demo/{id} {
@@ -256,8 +782,11 @@ service cloud.firestore {
 
     match /chatbot_submissions/{id} {
       allow create: if request.resource.data.keys().size() > 0 &&
-                       request.resource.data.keys().size() <= 20;
-      allow read, update, delete: if isSuperAdmin();
+                       request.resource.data.keys().size() <= 20 &&
+                       request.resource.data.timestamp is timestamp &&
+                       (!('status' in request.resource.data) || request.resource.data.status == 'pendiente');
+      allow read, update: if isSuperAdmin() || isMjmGerente() || isMjmAdmin() || isMjmAsistente();
+      allow delete: if isSuperAdmin();
     }
 
     match /content/{docId} {
@@ -267,24 +796,47 @@ service cloud.firestore {
 
     match /mail/{id} {
       allow create: if isSignedIn() &&
-                       (isTenantOperatorOrAdmin() || isOperadorPanol() || isOperador()) &&
-                       isReasonablePayload(30);
+                       isReasonablePayload(30) &&
+                       'tenantId' in request.resource.data &&
+                       request.resource.data.tenantId is string && (
+                         isSuperAdmin() ||
+                         ((isTenantOperatorOrAdmin() || isOperadorPanol() || isOperador()) && belongsToActiveTenant(request.resource.data.tenantId)) ||
+                         ((isMjmGerente() || isMjmAdmin() || isMjmAsistente()) && (
+                           request.resource.data.tenantId == userTenantId() ||
+                           (isMjmMando() &&
+                             exists(/databases/$(database)/documents/tenants/$(request.resource.data.tenantId)) &&
+                             get(/databases/$(database)/documents/tenants/$(request.resource.data.tenantId)).data.get('estadoSuscripcion', null) == 'gestion_interna_mjm')
+                         ))
+                       );
       allow read, update, delete: if isSuperAdmin();
     }
 
     match /hierarchy/{id} {
-      allow read: if isSignedIn() && (isSuperAdmin() || resource.data.tenantId == userTenantId());
+      allow read: if isSignedIn() && (isSuperAdmin() || (resource.data.tenantId is string && belongsToActiveTenant(resource.data.tenantId)));
       allow create: if isSignedIn() &&
                        isTenantOperatorOrAdmin() &&
                        isReasonablePayload(60) &&
-                       (isSuperAdmin() || request.resource.data.tenantId == userTenantId());
+                       (isSuperAdmin() || (request.resource.data.tenantId is string && belongsToActiveTenant(request.resource.data.tenantId)));
       allow update: if isSignedIn() &&
                        isTenantOperatorOrAdmin() &&
                        isReasonablePayload(60) &&
-                       (isSuperAdmin() || (resource.data.tenantId == userTenantId() && request.resource.data.tenantId == userTenantId()));
+                       (isSuperAdmin() || (resource.data.tenantId is string && request.resource.data.tenantId == resource.data.tenantId && belongsToActiveTenant(resource.data.tenantId)));
       allow delete: if isSignedIn() &&
                        isTenantOperatorOrAdmin() &&
-                       (isSuperAdmin() || resource.data.tenantId == userTenantId());
+                       (isSuperAdmin() || (resource.data.tenantId is string && belongsToActiveTenant(resource.data.tenantId)));
+    }
+
+    // Caja Negra del Gemba (Telemetría Forense)
+    match /system_telemetry_errors/{id} {
+      allow read: if isSuperAdmin() || isMjmGerente();
+      allow create: if isSignedIn() &&
+                       isActiveUser() &&
+                       isReasonablePayload(30) &&
+                       request.resource.data.userIdOrStation == request.auth.uid &&
+                       (!('errorMessage' in request.resource.data) || (request.resource.data.errorMessage is string && request.resource.data.errorMessage.size() <= 600)) &&
+                       (!('stackTopLines' in request.resource.data) || (request.resource.data.stackTopLines is string && request.resource.data.stackTopLines.size() <= 1500)) &&
+                       (!('tenantId' in request.resource.data) || request.resource.data.tenantId == null || request.resource.data.tenantId == userTenantId() || isSuperAdmin());
+      allow update, delete: if false;
     }
 
     // ===============================================================

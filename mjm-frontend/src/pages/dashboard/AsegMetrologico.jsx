@@ -736,14 +736,9 @@ const MasterLogModal = ({ isOpen, onClose, instruments = [], activities = [] }) 
 
 // ─── COMPONENTE 3: MODAL DE CARTA DE CONTROL DE DERIVA (SHEWHART / COMPARAR) ────
 const TrendChartModal = ({ isOpen, onClose, instrument, onNewCheck }) => {
-  if (!isOpen || !instrument) return null;
-
-  const tol = parseFloat(instrument.tolerancia_proceso) || 0.05;
-  const unidad = instrument.unidad_medida || 'mm';
-
-  // Historial de comprobaciones del instrumento
+  // Historial de comprobaciones del instrumento (Hooks antes de cualquier return condicional)
   const checks = useMemo(() => {
-    const raw = (instrument.historial || []).filter(h => (h.tipo || '').toLowerCase().includes('verificaci'));
+    const raw = (instrument?.historial || []).filter(h => (h.tipo || '').toLowerCase().includes('verificaci'));
     return raw.map((c, idx) => ({
       index: idx + 1,
       fecha: c.fecha || `Ensayo ${idx + 1}`,
@@ -757,6 +752,11 @@ const TrendChartModal = ({ isOpen, onClose, instrument, onNewCheck }) => {
     if (checks.length === 0) return 0;
     return Math.max(...checks.map(c => Math.abs(c.error)));
   }, [checks]);
+
+  if (!isOpen || !instrument) return null;
+
+  const tol = parseFloat(instrument.tolerancia_proceso) || 0.05;
+  const unidad = instrument.unidad_medida || 'mm';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">

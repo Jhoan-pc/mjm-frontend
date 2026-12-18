@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { auth } from '../config/firebase';
 import { useAuthStore } from '../store/authStore';
+import { getDefaultLandingRoute } from '../utils/erpNav';
 import { useNavigate, Link } from 'react-router-dom';
 import { 
   ShieldCheck, 
@@ -39,7 +40,8 @@ export default function Login() {
     setResetMsg('');
     try {
       await login(email, password);
-      navigate('/dashboard');
+      const { user, isSuperAdmin } = useAuthStore.getState();
+      navigate(getDefaultLandingRoute(user, isSuperAdmin));
     } catch (err) {
       console.error('Login error:', err);
       const isCustomDomainMsg = err?.message && !String(err.message).includes('Firebase:');
@@ -281,8 +283,8 @@ export default function Login() {
               <Link to="/" className="text-slate-500 hover:text-mjm-navy font-medium transition-colors">← Ir al Sitio Web</Link>
            </div>
            <div className="flex gap-4">
-              <a href="#" className="hover:text-slate-600 transition-colors">Privacidad</a>
-              <a href="#" className="hover:text-slate-600 transition-colors">Términos de Servicio</a>
+              <button type="button" onClick={() => alert('Asesorías Integrales MJM S.A.S. protege los datos bajo ISO/IEC 27001 y Ley 1581 de 2012.')} className="hover:text-slate-600 transition-colors">Privacidad</button>
+              <button type="button" onClick={() => alert('Uso autorizado únicamente para personal y clientes con suscripción vigente de MJM Metrología.')} className="hover:text-slate-600 transition-colors">Términos de Servicio</button>
            </div>
         </footer>
       </section>

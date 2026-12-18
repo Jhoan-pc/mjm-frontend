@@ -1,9 +1,11 @@
 # MJM Metrología SaaS - Especificación de Arquitectura & Contrato de Negocio (SDD)
 
 > **Documento Canónico de Especificación (Spec-Anchored)**  
-> **Versión:** 2.0.5 (Ampliación Piloto Armada Nacional — RFC Tirano: Lista Blanca RBAC, Inmutabilidad Tipo & Transacciones Estrictas)  
+> **Versión:** 2.1.0 (Consagración Atlas Forense & Cierre de Brechas SDD — Enmienda Cartógrafo/Arquitecto)  
 > **Fecha de Validación:** Diciembre 2026  
 > **Estado:** Activo en Producción (`http://localhost:3005`)  
+> **Anexo Pericial Vinculante:** [`docs/architecture/PROJECT_ATLAS.md`](./docs/architecture/PROJECT_ATLAS.md) (`v2.5.0` — Radiografía física 100% + Tablero `RED-01`..`RED-24` + Convergencia Fase 2)  
+> **Contrato Fase 2 (ERP MJM):** [`docs/architecture/SPEC_FASE_2_ERP_MJM.md`](./docs/architecture/SPEC_FASE_2_ERP_MJM.md) (`v2.5.0`)  
 > **Ecosistema:** Delta CoreTech / MJM Asesorías Integrales
 
 ---
@@ -51,7 +53,7 @@ interface UsuarioPerfil {
 - **Enrutamiento:** React Router DOM v7 (`^7.13.2`) con *Lazy Loading* (Code Splitting).
 - **Gestor de Estado:** Zustand 5 (`^5.0.12`) con persistencia reactiva de Firestore y capa de sesión efímera.
 - **Backend & Almacenamiento:** Firebase v12 (`^12.11.0`) — Auth, Firestore Database y Storage (PDFs).
-- **IA Multimodal:** Google Gemini API (`gemini-3.6-flash` / `gemini-2.0-flash`) para auditoría de certificados PDF.
+- **IA Multimodal:** Google Gemini API (`gemini-2.5-flash` / `gemini-2.0-flash`) para auditoría de certificados PDF.
 - **Visualización & UI:** Tailwind CSS 3.4, Lucide React (`^1.7.0`), Framer Motion, Recharts y `react-to-print` para hojas de vida.
 
 ### 2.2 Red & Puertos Dev
@@ -321,17 +323,14 @@ interface PrestamoActivo {
   );
   ```
   > Los usuarios autenticados reales (`isSuperAdmin`, incluido el tenant por defecto `deltapruebas-sandbox`, y los clientes industriales) **NUNCA** entran en Modo Demo y siempre ejecutan el motor real de Google Gemini.
-- **Criterio de Aceptación 1 (Extracción & Dictamen Real — `!isDemo`):**
-  - *Given* un usuario autenticado real (`!isDemo`) con un archivo PDF cargado en `/dashboard/ia-lab`.
-  - *When* se envía a `geminiMetrologyService.js` con el modelo `gemini-3.6-flash` (o fallback).
-  - *Then* la respuesta debe estructurar sin paywall esmerilado:
-    1. Laboratorio emisor y acreditación ONAC / trazabilidad INM.
-    2. Puntos de calibración con incertidumbre expandida ($U, k=2$).
-    3. Dictamen de cumplimiento contra el EMP del cliente aplicando regla de decisión (banda de guardia).
+- **Criterio de Aceptación 1 (Extracción IA + Decisión Determinista — `!isDemo`):**
+  - *Given* un usuario autenticado con rol autorizado (`superadmin`, `sys_admin`, `cliente_admin` o legacy operativo) que carga un PDF (≤ 12 MB) en `/dashboard/ia-lab`.
+  - *When* se invoca la Cloud Function `onCall` `analyzeMetrologyCertificate` (`us-central1`, Node 22, secreto `GEMINI_API_KEY`, modelo `gemini-2.5-flash` / fallback `gemini-2.0-flash`, `temperature: 0.0`).
+  - *Then* la IA extrae exclusivamente metadatos y `grupos_calibracion[]` numéricos puros (solo celdas visibles, soportando tablas transpuestas y `tipo_desviacion: 'error' | 'correccion'`), y `metrologyCore.evaluateCalibrationCertificate()` calcula determinísticamente el dictamen (`|E| + U <= EMP` JCGM 106) contra el EMP real del instrumento vinculado o el EMP por escala ingresado en UI, persistiendo enums canónicos (`magnitud`, `riesgo_operativo`, `tolerancia_proceso: number`, `certificado_url` y `subtipo_mantenimiento: 'Correctivo'`).
 - **Criterio de Aceptación 2 (Modo Sandbox Público — FinOps `$0` y Vidrio Esmerilado Premium — `isDemo`):**
   - *Given* un visitante en Modo Sandbox/Demo (`isDemo === true`) que carga un archivo PDF en `/dashboard/ia-lab`.
   - *When* inicia el análisis del certificado.
-  - *Then* el sistema realiza **0 llamadas** a `geminiMetrologyService.js` (`$0` consumo de API), simula el escaneo (~1500 ms), genera un payload metrológico mock realista ISO 10012 (valores numéricos puros sin unidad ni `±`), cubre `<ISOComparator isDemo={true} />` con el vidrio esmerilado posicionado como **Recurso Premium**, persiste `mjm_demo_unlocked` únicamente en `sessionStorage` (limpiado en `logout()`) y, al desbloquear mediante `leads_demo`, etiqueta el dictamen explícitamente como `Datos de Demostración (ISO 10012)` en lugar de `Motor Gemini 3.6` sin escribir en el inventario real ni en Firebase Storage.
+  - *Then* el sistema realiza **0 llamadas** a `geminiMetrologyService.js` (`$0` consumo de API), simula el escaneo (~1500 ms), genera un payload metrológico mock realista ISO 10012 (valores numéricos puros sin unidad ni `±`), cubre `<ISOComparator isDemo={true} />` con el vidrio esmerilado posicionado como **Recurso Premium**, persiste `mjm_demo_unlocked` únicamente en `sessionStorage` (limpiado en `logout()`) y, al desbloquear mediante `leads_demo`, etiqueta el dictamen explícitamente como `Datos de Demostración (ISO 10012)` en lugar de `Motor Gemini 2.5` sin escribir en el inventario real ni en Firebase Storage.
 - **Criterio de Aceptación 3 (Sanitización Numérica en `ISOComparator`):**
   - *Given* valores de error, incertidumbre o tolerancia que incluyan signo `±` o unidades embebidas (ej. `"-6.0 % HR"`, `"±5.0 % HR"`).
   - *When* `ISOComparator` calcula la Banda de Guarda y renderiza las métricas/tabla.
@@ -412,6 +411,26 @@ interface PrestamoActivo {
   - *Aprovisionamiento `armada-piloto`:* Los usuarios del piloto se autentican vía Firebase Auth real (`signInWithEmailAndPassword`) con Custom Claims (`{ tenantId, rol, isSuperAdmin }`) y documento espejo obligatorio en `usuarios/{uid}`, aprovisionados mediante `functions/scripts/provision_armada_tenant.cjs` (requiere ejecutar previamente `npm --prefix functions install` para instalar `firebase-admin`, además de credenciales Admin SDK vía `GOOGLE_APPLICATION_CREDENTIALS` o ADC y contraseña vía `ARMADA_SEED_PASSWORD`): `admin.armada@mjm.local` (`cliente_admin`), `comandante.armada@mjm.local` (`comandante_bi`) y `panol.armada@mjm.local` (`operador_panol`).
 - **Purga en 1 Clic (`es_simulado: true`):** Ubicada en la barra de cabecera de `/dashboard/bi-comando` (visible únicamente para `isSuperAdmin` o `user?.rol === 'cliente_admin'`) con doble confirmación; elimina en lotes `writeBatch` de máximo `450` operaciones los registros con `es_simulado === true` en las 5 colecciones (`inventario_metrologico`, `activities`, `herramientas_mano`, `prestamos`, `funcionarios`), manteniendo intactos los datos reales de `Planta 1`.
 
+### 4.10 Módulo: Landing Pública & Conversión (`/`)
+- **Descripción:** Portal comercial y de autoridad técnica ISO 9001:2015 / NTC-ISO/IEC 17025 con hero interactivo, portafolio de 6 servicios, simulador de plataforma (`PlatformVideoPlayer`), marcas aliadas, acceso directo a Demo Sandbox (`loginDemo()`) y canal WhatsApp.
+- **Invariante Contractual:** Todo CTA de demostración en vivo debe invocar `loginDemo()` antes de navegar a `/dashboard` o `/dashboard/ia-lab`, y los textos/métricas deben mantenerse consistentes con el branding oficial de Asesorías Integrales MJM S.A.S.
+
+### 4.11 Módulo: Dashboard KPIs (`/dashboard`)
+- **Descripción:** Tablero ejecutivo en tiempo real con 4 indicadores maestros, cumplimiento mensual Plan vs. Real, distribución por criticidad, cobertura por tipo de rutina, radar de magnitudes y alertas de deriva metrológica.
+- **Invariante Contractual:** Todo cálculo de deriva y cumplimiento debe consumir funciones puras de `src/utils/metrologyCore.js` (prohibido duplicar fórmulas en la vista o mostrar métricas simuladas quemadas sin etiqueta explícita).
+
+### 4.12 Módulo: Cotizador de Servicios (`/dashboard/cotizador`)
+- **Descripción:** Generador de propuestas económicas en COP (subtotal, descuento, IVA 19%, total) con formato imprimible `@media print`.
+- **Invariante Contractual (§1.2):** Acceso restringido **exclusivamente a `isSuperAdmin`** tanto en navegación como en `App.jsx`. La referencia de cotización debe ser estable durante la edición (prohibido regenerar con `Math.random()` en render) y mostrar datos fiscales reales de MJM.
+
+### 4.13 Módulo: Solicitudes Comerciales / ChatbotSubmissions (`/dashboard/solicitudes`)
+- **Descripción:** Bandeja de entrada de solicitudes técnicas y comerciales capturadas en `chatbot_submissions/{id}`.
+- **Invariante Contractual (§1.2):** Acceso restringido **exclusivamente a `isSuperAdmin`**, enlazado en la sección Sistema del sidebar de `DashboardLayout.jsx`, con gestión de estado operativa y lectura segura de `Timestamp`.
+
+### 4.14 Módulo: Ajustes, CRM & Jerarquía (`/dashboard/settings`)
+- **Descripción:** Consola administrativa SuperAdmin para parametrización de alertas por tenant, identidad visual (`contentStore`), árbol organizacional (`HierarchyTree`), gestión de suscripciones/tenants y aprovisionamiento de usuarios en Firebase Auth + `usuarios/{uid}`.
+- **Invariante Contractual:** Cambio de categoría debe resolver el primer submenú válido del arreglo (`subMenus[cat.id]?.[0]?.id`), y el selector de rol de creación de usuarios debe emitir exclusivamente roles canónicos de `§1.2` (`cliente_admin`, `comandante_bi`, `operador_panol`, `operador`).
+
 ---
 
 ## 5. Matriz de Tareas Atómicas (Roadmap de Mantenimiento SDD)
@@ -429,3 +448,25 @@ interface PrestamoActivo {
 - [x] **Tarea 2.3 (Completada — Fase 1 Armada):** Construir módulo Pañol de Herramientas (`herramientas_mano`), directorio `funcionarios`, etiquetas SVG Code128 + lectura USB y control atómico (`runTransaction` con lock `prestamo_activo_id`) de préstamos/traslados entre 4 plantas (`prestamos`) con Poka-Yoke de bloqueo + override supervisor.
 - [x] **Tarea 2.4 (Completada — Fase 1 Armada):** Construir tablero **BI Ejecutivo de Comando** (`/dashboard/bi-comando`) con proyección a 5 años + slider IPC (`0%–15%`), índice `RCR` Reparar vs. Reemplazar, radar de préstamos, export/import `.mjmreport` + CSV en memoria local y descarga en PDF (`react-to-print`).
 - [x] **Tarea 2.5 (Completada — Fase 1 Armada):** Ejecutar `npm --prefix functions install` y crear script `functions/scripts/provision_armada_tenant.cjs` (credenciales `GOOGLE_APPLICATION_CREDENTIALS`/ADC + Auth + Custom Claims + espejo `usuarios/{uid}` + tenant `armada-piloto` con Planta 1 real y Plantas 2–4 simuladas `es_simulado: true`) y botón de purga en lotes (`≤ 450` ops/batch).
+- [ ] **Ola 3.1 (Pendiente — Cierre P1 Seguridad & Infra — Sujeta a decisión CTO en `RED-01`/`RED-03`):** Resolver `RED-01` (`functions/index.js`: eliminar o migrar a subcolección), `RED-02` (`/dashboard/cotizador` guarda `isSuperAdmin`), `RED-03` (proxy Cloud Function `onCall`/`onRequest` para Gemini sin `VITE_GEMINI_API_KEY` en cliente), `RED-04` (`storage.rules`), `RED-14` (`authStore.js`: validar `suscripcion_activa`, unificar `isSuperAdmin`, fail-closed para no-SuperAdmin y `resolveDefaultMjmTenant` solo para `isSuperAdmin`), `RED-15` (`emailAlertService.js` + `mail` rules) y `RED-16` (`firebase.json` Cache-Control).
+- [ ] **Ola 3.2 (Pendiente — Cierre P1/P2 Bugs Funcionales & RBAC UI):** Resolver `RED-08` (`inventoryStore.recordPlantCheck`), `RED-09` (`AsegMetrologico` Rules of Hooks), `RED-10` (`Settings` navegación y selector de roles canónicos; legacy solo en `firestore.rules`), `RED-11` (`Inventario` ruta print), `RED-13` (helper RBAC UI transversal: `operador`/`operador_panol` solo `Verificación` en planta, sin crear/editar inventario ni ejecutar Gemini/Storage) y `RED-17`..`RED-20`.
+- [ ] **Ola 3.3 (Pendiente — Limpieza & Malla de Seguridad):** Resolver `RED-06` (eliminar archivos muertos en `src/` y archivar scripts raíz) y `RED-24` (índices `firestore.indexes.json`, integrar suites `test/` a `npm test` y Caja Negra `REF-TELEMETRIA-SENTRY-FORENSE-GEMBA`).
+- [ ] **Ola 3.4 (Pendiente — Refactor Thin UI, Firma & Tokens):** Resolver `RED-12` (unificar firma de llamadas a `addInstrument`, ya mitigada en runtime por sobrecarga), `RED-21` (desmantelar vistas `> 600 L` y extraer fórmulas), `RED-22` (alinear `index.css` / `tailwind.config.js` / `@media print` / `index.html`) y `RED-23` (erradicar mocks/fallbacks quemados).
+
+---
+
+## 6. Matriz de Refacciones del Arsenal Global, Golden Cases & Malla de Seguridad
+
+| Refacción del Arsenal | Aplicación en MJM Metrología | Estado |
+| :--- | :--- | :---: |
+| `REF-SUITE-GESTION-METROLOGICA-ISO10012` | Motor `metrologyCore.js`, carta Shewhart, confirmación IA PDF | 🟢 Ensamblada |
+| `REF-MULTITENANT-INGRESO-Y-AISLAMIENTO` | `tenants/{tenantId}/...`, `authStore.switchTenant`, cuarentena `sandboxdemo` | 🟢 Ensamblada (Endurecer `RED-04`, `RED-14`) |
+| `REF-PDF-GOLDEN-PRINT-MEMBRETE` | `HojaDeVidaPrint.jsx` y `BIComando` PDF Letter Portrait | 🟡 Unificar con `PrintableHV.jsx` (`RED-22`) |
+| `REF-AI-EVALS-GOLDEN-DATASET-HARNESS` | Suite `npm test` (`metrology`, `panol`, `biComando` — 31/31) | 🟡 Integrar las 8 suites standalone (`RED-24`) |
+| `REF-TELEMETRIA-SENTRY-FORENSE-GEMBA` | Caja Negra de errores en producción (`ErrorBoundary` + listeners) | 🔴 **Pendiente (Compuerta 4)** |
+| `REF-CICD-GITHUB-ACTIONS-GATEKEEPER` | Gatekeeper automático pre-merge (`tsc` + `npm test` + `vite build`) | 🔴 Pendiente |
+
+### Golden Cases Canónicos (Compuerta 1)
+1. **GC-01 (Confirmación ISO 10012):** Instrumento con `EMP = 0.05 mm`, patrón `10.00 mm`, lectura `10.03 mm`, `U = 0.01 mm` → `|E| + U = 0.04 <= 0.05` (`80%`), dictamen `'Conforme'` (persiste en historial y actividad `'done'`).
+2. **GC-02 (Aislamiento Multi-Tenant & RBAC):** Usuario `operador_panol` de `armada-piloto` no puede acceder a `/dashboard/cotizador` ni `/dashboard/settings`, ni modificar `override_supervisor` en `prestamos`.
+3. **GC-03 (Proyección 5 Años + IPC):** Rutina de calibración anual (`12` meses) desde `2026-01-31` genera 5 actividades sin rollover de febrero (`2027-01-31`..`2030-01-31`) y presupuesto con `IPC = 10%` aplica $(1.10)^t$.

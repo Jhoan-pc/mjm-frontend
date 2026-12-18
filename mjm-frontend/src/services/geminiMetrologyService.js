@@ -1,225 +1,186 @@
 // src/services/geminiMetrologyService.js
-// Cliente de Inteligencia Artificial Metrológica para MJM Asesorías Integrales
-// Basado en el motor Google Gemini 3.6 Flash (Arquitectura Centinela GovTech)
-// Conexión multimodal nativa para análisis de certificados de calibración en PDF
+// Adaptador limpio de extracción documental multimodal (Cloud Function proxy + fallback DEV local)
+// La IA SOLO extrae datos y tablas numéricas puras; la decisión ISO 10012 / JCGM 106 corre en metrologyCore.js.
 
-const GEMINI_ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+import { getFunctions, httpsCallable } from 'firebase/functions';
+import app from '../config/firebase';
 
-export function getGeminiApiKey() {
-  const key = import.meta.env.VITE_GEMINI_API_KEY || "";
-  return key.trim();
-}
+const GEMINI_ENDPOINT_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
 
-export function getGeminiModel() {
-  return import.meta.env.VITE_GEMINI_MODEL || "gemini-3.6-flash";
-}
+export const EXTRACTION_PROMPT = `Actúa como un Extractor Forense de Datos de Certificados de Calibración ISO/IEC 17025.
+Tu ÚNICA tarea es leer visualmente las páginas del PDF y extraer los datos impresos en JSON estricto.
+NO calcules veredictos de conformidad, NO inventes tolerancias ni opines.
 
-const FALLBACK_MODELS = ["gemini-3.6-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+REGLAS CRÍTICAS DE EXTRACCIÓN:
+1. Lee EXCLUSIVAMENTE las columnas y celdas VISIBLES en las tablas impresas. Ignora cualquier texto o columna oculta/fantasma fuera de los bordes de la tabla.
+2. Convierte comas decimales (ej. "0,0098") a números JSON puros (0.0098). Prohibido incluir unidades o "±" dentro de campos numéricos.
+3. Soporta tanto tablas verticales como tablas horizontales transpuestas (donde Vn, Error, ±U, k son filas).
+4. Si el certificado tiene múltiples funciones, subtablas o escalas con unidades distintas (ej. Tensión DC en mV/V, Resistencia en Ω/kΩ/MΩ, o Exteriores/Interiores), crea UN objeto dentro de "grupos_calibracion" por cada tabla o cambio de unidad/escala.
+5. Identifica exactamente si la columna reporta "error" (Error / Sesgo / ΔP) o "correccion" (Corrección a la indicación):
+   - tipo_desviacion: "error" o "correccion".
 
-/**
- * Convierte un objeto File/Blob a Base64 puro (sin prefijo data:application/pdf;base64,)
- */
+Devuelve EXCLUSIVAMENTE un JSON con esta estructura exacta:
+{
+  "instrumento": "string",
+  "marca": "string",
+  "modelo": "string",
+  "serie": "string",
+  "codigo_interno": "string",
+  "rango": "string",
+  "resolucion": "string",
+  "unidad": "string",
+  "magnitud_reportada": "string",
+  "laboratorio": "string",
+  "laboratorio_tipo": "Acreditado | Trazable",
+  "certificado_numero": "string",
+  "fecha_calibracion": "YYYY-MM-DD",
+  "patron": "string",
+  "norma_referencia": "string",
+  "grupos_calibracion": [
+    {
+      "id": "grupo_1",
+      "funcion": "string",
+      "intervalo": "string",
+      "unidad": "string",
+      "tipo_desviacion": "error | correccion",
+      "emp_sugerido": null,
+      "puntos": [
+        {
+          "nominal": "string",
+          "patron": 0,
+          "instrumento": 0,
+          "error_reportado": 0,
+          "incertidumbre": 0,
+          "k": 2
+        }
+      ]
+    }
+  ]
+}`;
+
 export function fileToBase64(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.readAsDataURL(file);
     reader.onload = () => {
       const result = reader.result;
-      if (typeof result === 'string') {
-        const base64Data = result.split(',')[1];
-        resolve(base64Data);
+      if (typeof result === 'string' && result.includes(',')) {
+        resolve(result.split(',')[1]);
       } else {
-        reject(new Error("Error leyendo archivo como texto"));
+        reject(new Error('Error leyendo el archivo PDF en Base64.'));
       }
     };
     reader.onerror = (error) => reject(error);
   });
 }
 
-/**
- * Envía un certificado PDF a Google Gemini para extracción de datos y dictamen metrológico formal.
- * @param {File} file Archivo PDF del certificado
- * @param {string} [customKey] Opcional: Clave API personalizada
- * @returns {Promise<Object>} Datos estructurados y dictamen
- */
-export async function analyzeMetrologyCertificateWithGemini(file, customKey = null) {
-  const apiKey = customKey || getGeminiApiKey();
+export function normalizeExtractedCertificate(raw = {}, modelUsed = 'gemini-2.5-flash') {
+  const rawGroups = Array.isArray(raw.grupos_calibracion) ? raw.grupos_calibracion : [];
+  const grupos_calibracion = rawGroups.map((g, idx) => ({
+    id: g.id || `grupo_${idx + 1}`,
+    funcion: g.funcion || 'Calibración General',
+    intervalo: g.intervalo || raw.rango || '',
+    unidad: g.unidad || raw.unidad || '',
+    tipo_desviacion: g.tipo_desviacion === 'correccion' ? 'correccion' : 'error',
+    emp_sugerido: typeof g.emp_sugerido === 'number' && Number.isFinite(g.emp_sugerido) ? g.emp_sugerido : null,
+    puntos: Array.isArray(g.puntos) ? g.puntos : [],
+  }));
 
-  if (!apiKey) {
-    throw new Error("No se ha configurado la clave de API de Google Gemini (VITE_GEMINI_API_KEY en .env.local).");
+  return {
+    instrumento: raw.instrumento || 'Instrumento de Medición',
+    marca: raw.marca || 'Sin especificar',
+    modelo: raw.modelo || 'Sin especificar',
+    serie: raw.serie || 'S/N',
+    codigo_interno: raw.codigo_interno || '',
+    rango: raw.rango || '',
+    resolucion: raw.resolucion || '',
+    unidad: raw.unidad || (grupos_calibracion[0]?.unidad || ''),
+    magnitud_reportada: raw.magnitud_reportada || '',
+    laboratorio: raw.laboratorio || 'Laboratorio Metrológico',
+    laboratorio_tipo: raw.laboratorio_tipo || 'Acreditado',
+    certificado_numero: raw.certificado_numero || 'N/A',
+    fecha_calibracion: raw.fecha_calibracion || '',
+    calibrationDate: raw.fecha_calibracion || '',
+    patron: raw.patron || 'Patrón Trazable INM/SI',
+    norma_referencia: raw.norma_referencia || 'ISO/IEC 17025:2017 / JCGM 106:2012',
+    grupos_calibracion,
+    modelUsed,
+  };
+}
+
+async function analyzeWithDevFallback(base64Pdf) {
+  const devKey = (import.meta.env?.VITE_GEMINI_API_KEY || '').trim();
+  if (!import.meta.env?.DEV || !devKey) {
+    throw new Error('Proxy backend no disponible y no hay clave DEV configurada.');
   }
 
-  // 1. Convertir PDF a Base64
-  const base64Pdf = await fileToBase64(file);
-
-  // 2. Definir el System Prompt de Auditoría Metrológica ISO/IEC 17025 & JCGM 106
-  const prompt = `Actúa como un Auditor Metrológico Senior bajo las normas ISO/IEC 17025:2017, ISO 10012, y las directrices de la guía JCGM 106:2012 e ISO 14253-1.
-
-Analiza minuciosamente el certificado de calibración adjunto en formato PDF.
-
-Debes extraer todos los datos y realizar una evaluación técnica cuantitativa estricta:
-
-1. IDENTIFICACIÓN DEL INSTRUMENTO:
-   - instrumento: Nombre técnico del instrumento (ej. Manómetro analógico, Termómetro digital, Termohigrómetro, Pie de rey, Comparador de carátula, Torquímetro, Pesa patrón, Pinza voltiamperimétrica, etc.)
-   - marca: Fabricante del instrumento
-   - modelo: Modelo del equipo
-   - serie: Número de serie / Serial
-   - rango: Rango o intervalo de medición con unidades
-   - resolucion: División de escala o resolución con unidades
-   - unidad: Unidad principal de medida (ej. psi, bar, °C, %HR, mm, N·m, lbf·ft, mg, g, A, V)
-   - laboratorio: Nombre del laboratorio emisor
-   - laboratorio_tipo: "Acreditado" o "Trazable"
-   - certificado_numero: Número oficial del certificado
-   - fecha_calibracion: Fecha en formato YYYY-MM-DD (o como aparezca)
-   - patron: Patrón o patrones utilizados para la calibración
-
-2. PUNTOS DE CALIBRACIÓN:
-   - Extrae todos los puntos de la tabla de calibración (o al menos los 5 a 10 puntos clave):
-     * nominal: Valor nominal o de consigna (string o número)
-     * patron: Lectura del patrón de referencia (string o número)
-     * instrumento: Lectura promedio del instrumento calibrado (string o número)
-     * error: Error de indicación o sesgo (instrumento - patron o el indicado en tabla)
-     * incertidumbre: Incertidumbre expandida U reportada (k=2)
-
-3. CONFRONTACIÓN Y REGLA DE DECISIÓN METROLÓGICA:
-   - Identifica la norma técnica internacional o estándar aplicable al equipo:
-     * Manómetros: ASME B40.100 (Grado B: ±3% extremos, ±2% centro; Grado A: ±2% extremos, ±1% centro; Grado 1A: ±1% FS).
-     * Pesas/Masas: OIML R 111-1 (Clase F1, F2, M1, etc.).
-     * Pie de rey: JIS B 7507 / DIN 862 (ej. ±0.02 mm para 150 mm con res. 0.01 mm).
-     * Comparadores de carátula: JIS B 7503.
-     * Torquímetros: ISO 6789-1 Tipo II Clase A (±4% del valor medido para herramientas > 10 N·m).
-     * Termómetros/Sensores: ASTM E230 / IEC 60584 / IEC 60751 o tolerancias estándar industriales de proceso (±0.5°C o ±1.0°C).
-     * Termohigrómetros: Tolerancia del fabricante/proceso (±0.5°C, ±3% a 5% HR).
-     * Si el certificado contiene un dictamen explícito del laboratorio (ej. "No cumple" o "Cumple"), respeta prioritariamente dicha declaración.
-   - Aplica la regla de decisión metrológica:
-     * Si el certificado dice explícitamente "No Cumple" -> "No Conforme" (Reprobado).
-     * Si |Error Máx| > EMP -> "No Conforme" (Reprobado).
-     * Si |Error Máx| <= EMP pero |Error Máx| + U > EMP -> "Zona de Duda" (Riesgo Compartido / Indeterminación por banda de guarda).
-     * Si |Error Máx| + U <= EMP -> "Conforme" (Aprobado).
-
-4. DICTAMEN TÉCNICO FORMAL:
-   - veredicto: "Conforme", "No Conforme" o "Zona de Duda".
-   - dictamen_parrafo: Un párrafo formal de extensión corta a media (entre 4 y 7 líneas) redactado con total solvencia técnica metrológica, explicando:
-     * Nombre, marca y serial del equipo analizado.
-     * El peor error de medición encontrado, en qué punto ocurrió y qué porcentaje o magnitud representa frente a la escala o valor medido.
-     * La norma técnica o estándar de referencia contra el que se contrastó y el valor del Error Máximo Permisible (EMP).
-     * El veredicto técnico final (Aprobado / Reprobado / En Zona de Duda).
-     * Recomendación u orientación operativa clara para la planta (ej. apto para uso sin restricciones, requiere mantenimiento/ajuste de cero, o no apto para procesos regulados).
-
-Genera EXCLUSIVAMENTE una respuesta en formato JSON con la siguiente estructura exacta:
-{
-  "instrumento": "...",
-  "marca": "...",
-  "modelo": "...",
-  "serie": "...",
-  "rango": "...",
-  "resolucion": "...",
-  "unidad": "...",
-  "laboratorio": "...",
-  "laboratorio_tipo": "Acreditado",
-  "certificado_numero": "...",
-  "fecha_calibracion": "...",
-  "patron": "...",
-  "error_maximo": "...",
-  "incertidumbre_maxima": "...",
-  "norma_referencia": "...",
-  "emp_normativo": "...",
-  "veredicto": "Conforme",
-  "dictamen_parrafo": "...",
-  "aptitud_de_uso": "Apto para uso / No apto para uso / Uso condicionado con corrección",
-  "puntos": [
-    {
-      "nominal": "...",
-      "patron": "...",
-      "instrumento": "...",
-      "error": "...",
-      "incertidumbre": "..."
-    }
-  ]
-}
-Sin bloques de código markdown, responde únicamente el objeto JSON crudo.`;
-
   let lastError = null;
-
   for (const model of FALLBACK_MODELS) {
     try {
-      const response = await fetch(`${GEMINI_ENDPOINT_BASE}/${model}:generateContent?key=${apiKey}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
+      const response = await fetch(`${GEMINI_ENDPOINT_BASE}/${model}:generateContent?key=${devKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [
             {
-              role: "user",
+              role: 'user',
               parts: [
-                {
-                  inlineData: {
-                    mimeType: "application/pdf",
-                    data: base64Pdf
-                  }
-                },
-                {
-                  text: prompt
-                }
-              ]
-            }
+                { inlineData: { mimeType: 'application/pdf', data: base64Pdf } },
+                { text: EXTRACTION_PROMPT },
+              ],
+            },
           ],
           generationConfig: {
-            temperature: 0.1,
-            responseMimeType: "application/json"
-          }
-        })
+            temperature: 0.0,
+            responseMimeType: 'application/json',
+          },
+        }),
       });
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData?.error?.message || `Error HTTP ${response.status} en modelo ${model}`);
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData?.error?.message || `HTTP ${response.status} en ${model}`);
       }
 
       const data = await response.json();
       const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) throw new Error('Respuesta vacía del modelo Gemini.');
 
-      if (!rawText) {
-        throw new Error("El modelo no devolvió contenido de texto.");
-      }
-
-      // Limpiar posibles backticks markdown si el modelo los incluyó
       const cleanJson = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-      const parsedData = JSON.parse(cleanJson);
-
-      // Normalizar campos para compatibilidad con el UI de IAVerificationLab
-      return {
-        instrumento: parsedData.instrumento || 'Instrumento de Medición',
-        marca: parsedData.marca || 'Sin especificar',
-        modelo: parsedData.modelo || 'Sin especificar',
-        serie: parsedData.serie || 'S/N',
-        rango: parsedData.rango || '',
-        resolucion: parsedData.resolucion || '',
-        unidad: parsedData.unidad || '',
-        laboratorio: parsedData.laboratorio || 'Laboratorio Metrológico',
-        laboratorio_tipo: parsedData.laboratorio_tipo || 'Acreditado',
-        certificado_numero: parsedData.certificado_numero || 'N/A',
-        fecha_calibracion: parsedData.fecha_calibracion || '',
-        calibrationDate: parsedData.fecha_calibracion || '',
-        patron: parsedData.patron || 'Patrón Nacional/Internacional Trazable',
-        error_maximo: String(parsedData.error_maximo || '0'),
-        incertidumbre: String(parsedData.incertidumbre_maxima || parsedData.incertidumbre || '0'),
-        norma_referencia: parsedData.norma_referencia || 'ISO/IEC 17025:2017 / JCGM 106:2012',
-        criterio_tipo: 'emp',
-        criterio_valor: String(parsedData.emp_normativo || '0'),
-        veredicto: parsedData.veredicto || 'Conforme',
-        riesgo: parsedData.dictamen_parrafo || 'Evaluación de conformidad metrológica procesada.',
-        dictamen_parrafo: parsedData.dictamen_parrafo || '',
-        aptitud_de_uso: parsedData.aptitud_de_uso || (parsedData.veredicto === 'Conforme' ? 'Apto para uso' : 'No apto para uso'),
-        puntos: Array.isArray(parsedData.puntos) ? parsedData.puntos : []
-      };
-
+      return normalizeExtractedCertificate(JSON.parse(cleanJson), `${model} (DEV)`);
     } catch (err) {
-      console.warn(`[GeminiMetrology] Falló intento con modelo ${model}:`, err.message);
       lastError = err;
     }
   }
+  throw lastError || new Error('Error en extracción DEV con Gemini.');
+}
 
-  throw new Error(`No se pudo procesar el certificado con Google Gemini: ${lastError?.message || 'Error desconocido'}`);
+/**
+ * Envía el PDF al proxy seguro en Cloud Functions v2 (`analyzeMetrologyCertificate`).
+ * En entorno local DEV, si la Cloud Function aún no está desplegada, usa fallback DEV si existe VITE_GEMINI_API_KEY.
+ */
+export async function analyzeMetrologyCertificateWithGemini(file) {
+  const base64Pdf = await fileToBase64(file);
+
+  try {
+    const functions = getFunctions(app, 'us-central1');
+    const callable = httpsCallable(functions, 'analyzeMetrologyCertificate');
+    const result = await callable({ pdfBase64: base64Pdf, fileName: file.name });
+    const data = result?.data || {};
+    if (!data.extracted) {
+      throw new Error('La Cloud Function no devolvió datos extraídos.');
+    }
+    return normalizeExtractedCertificate(data.extracted, data.modelUsed || 'gemini-2.5-flash');
+  } catch (proxyErr) {
+    const code = proxyErr?.code || '';
+    if (code === 'functions/permission-denied' || code === 'functions/unauthenticated' || code === 'functions/invalid-argument') {
+      throw new Error(proxyErr.message || 'Acceso denegado o archivo inválido.');
+    }
+    if (import.meta.env?.DEV && (import.meta.env?.VITE_GEMINI_API_KEY || '').trim()) {
+      console.warn('[GeminiProxy] Cloud Function no alcanzada en DEV, usando fallback local:', proxyErr.message);
+      return analyzeWithDevFallback(base64Pdf);
+    }
+    throw new Error(proxyErr.message || 'No se pudo procesar el certificado en el servidor de IA.');
+  }
 }

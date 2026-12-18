@@ -2,26 +2,84 @@ rules_version = '2';
 
 service firebase.storage {
   match /b/{bucket}/o {
-    
-    // Aislamiento Multi-Tenant Estricto (ISO/IEC 27001 & SDD Contrato)
-    // Permite lectura y escritura únicamente en rutas encapsuladas por tenantId
-    match /tenants/{tenantId}/{allPaths=**} {
-      allow read, write: if request.auth != null && (
-        request.auth.token.tenantId == tenantId ||
-        request.auth.token.isSuperAdmin == true ||
-        tenantId == 'sandboxdemo' ||
-        tenantId == 'sandbox-guest-001'
+
+    function claims() {
+      return request.auth.token;
+    }
+
+    function isMjmStaffS() {
+      return request.auth != null
+        && claims().tenantId == 'mjm-interno'
+        && claims().activo != false
+        && claims().rol in ['mjm_gerente', 'mjm_admin', 'mjm_asistente', 'mjm_apoyo', 'mjm_contadora'];
+    }
+
+    function isMandoS() {
+      return request.auth != null && (
+        claims().isSuperAdmin == true
+        || (claims().tenantId == 'mjm-interno'
+            && claims().activo != false
+            && claims().rol in ['mjm_gerente', 'mjm_admin'])
       );
     }
 
-    // Ruta de certificados por tenant (Compatibilidad trazabilidad INM)
-    match /certificates/{tenantId}/{allPaths=**} {
-      allow read, write: if request.auth != null && (
-        request.auth.token.tenantId == tenantId ||
-        request.auth.token.isSuperAdmin == true ||
+    function okFile() {
+      return request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('application/pdf|image/(jpeg|png|webp)');
+    }
+
+    // ERP Interno MJM (mjm-interno/erp/{area}/{docId}/{file})
+    match /tenants/mjm-interno/erp/{area}/{docId}/{file} {
+      allow read: if request.auth != null && (claims().isSuperAdmin == true || isMjmStaffS());
+      allow create: if request.auth != null
+        && (claims().isSuperAdmin == true || isMjmStaffS())
+        && area in ['equipos', 'mantenimientos', 'firmas', 'certificados', 'gastos', 'evidencias', 'listado', 'logistica', 'aceptaciones']
+        && okFile();
+      allow update, delete: if request.auth != null && claims().isSuperAdmin == true;
+    }
+
+    // Patrones propios MJM en Fase 1 (tenants/mjm-interno/{instrumentos|actividades|certificates}/...)
+    match /tenants/mjm-interno/{sub}/{allPaths=**} {
+      allow read: if request.auth != null && (claims().isSuperAdmin == true || isMjmStaffS());
+      allow write: if request.auth != null
+        && (claims().isSuperAdmin == true || isMandoS())
+        && sub in ['instrumentos', 'actividades', 'certificates']
+        && okFile();
+    }
+
+    function isExternalWriterS(tenantId) {
+      return request.auth != null
+        && claims().tenantId == tenantId
+        && claims().activo != false
+        && claims().rol in ['cliente_admin', 'admin', 'cliente_planta', 'cliente_seccion', 'comandante_bi'];
+    }
+
+    // Aislamiento Multi-Tenant Estricto (ISO/IEC 27001 & SDD Contrato; cierra RED-04 en sandbox)
+    match /tenants/{tenantId}/{allPaths=**} {
+      allow read: if request.auth != null && tenantId != 'mjm-interno' && (
+        (claims().tenantId == tenantId && claims().activo != false) ||
+        claims().isSuperAdmin == true ||
         tenantId == 'sandboxdemo' ||
         tenantId == 'sandbox-guest-001'
       );
+      allow write: if request.auth != null && tenantId != 'mjm-interno' && (
+        claims().isSuperAdmin == true ||
+        ((tenantId != 'sandboxdemo' && tenantId != 'sandbox-guest-001') && isExternalWriterS(tenantId))
+      ) && okFile();
+    }
+
+    // Ruta de certificados por tenant (Compatibilidad trazabilidad INM + sync M5 -> Fase 1)
+    match /certificates/{tenantId}/{allPaths=**} {
+      allow read: if request.auth != null && (
+        (claims().tenantId == tenantId && claims().activo != false) ||
+        claims().isSuperAdmin == true ||
+        tenantId == 'sandboxdemo' ||
+        tenantId == 'sandbox-guest-001'
+      );
+      allow write: if request.auth != null && (
+        claims().isSuperAdmin == true ||
+        ((tenantId != 'sandboxdemo' && tenantId != 'sandbox-guest-001') && isExternalWriterS(tenantId))
+      ) && okFile();
     }
 
     // Denegar cualquier acceso a rutas raíz o desestructuradas

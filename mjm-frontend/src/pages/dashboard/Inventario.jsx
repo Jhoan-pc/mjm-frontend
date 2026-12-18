@@ -506,7 +506,7 @@ const PrecisionTableView = ({ instruments, onSelect, onNavigateDetail }) => {
                     <Eye size={14} />
                   </button>
                   <button
-                    onClick={() => window.open(`/dashboard/hoja-de-vida/print/${inst.id}`, '_blank')}
+                    onClick={() => window.open(`/dashboard/inventario/imprimir/${inst.id}`, '_blank')}
                     className="p-1.5 hover:bg-[var(--surface-alt)] text-[var(--text-muted)] hover:text-blue-600 dark:hover:text-[#f7931b] rounded transition-colors"
                     title="Imprimir Hoja de Vida ISO 10012"
                   >

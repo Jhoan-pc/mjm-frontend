@@ -1,8 +1,9 @@
 # Project: mjm-frontend Multidimensional Audit & Remediation (ISO 10012)
 
 ## Architecture
-- Framework: React 19 + Vite 6 + Tailwind CSS 4 + Zustand + Firebase (Firestore / Storage / Auth)
-- Security Model: Multi-tenant hierarchical isolation (`tenants/{tenantId}/...`) with Role-Based Access Control (SuperAdmin, Admin, Técnico, Invitado)
+- Framework: React 19 + Vite 8 + Tailwind CSS 3.4 + Zustand + Firebase (Firestore / Storage / Auth)
+- Contrato Canónico: [`SPEC.md`](./SPEC.md) (`v2.1.0`) | Anexo Pericial: [`docs/architecture/PROJECT_ATLAS.md`](./docs/architecture/PROJECT_ATLAS.md)
+- Security Model: Multi-tenant hierarchical isolation (`tenants/{tenantId}/...`) with Role-Based Access Control (`superadmin`, `cliente_admin`, `comandante_bi`, `operador_panol`, `operador`, `demo`)
 - Metrology Engine: ISO 10012:2003 / JCGM 106:2012 / OIML D28 standard conformity and calibration tracking
 - State & Lifecycle Management: Zustand stores (`authStore.js`, `inventoryStore.js`, `contentStore.js`) with deterministic `onSnapshot` subscription lifecycles
 
@@ -10,7 +11,7 @@
 | # | Feature | Description | Milestone | Source |
 |---|---|---|---|---|
 | 1 | Multi-Tenant Firestore Subcollection Scoping | Ensure all queries target `tenants/{tenantId}/inventario_metrologico` instead of root collections | M1 | Survey (Explorer 1, SEC-01) |
-| 2 | Chatbot Submissions Isolation & Access Control | Restrict `/dashboard/solicitudes` and `chatbot_submissions` queries to authorized tenant/SuperAdmin | M1 | Survey (Explorer 1, SEC-02) |
+| 2 | Chatbot Submissions Isolation & Access Control | Restrict `/dashboard/solicitudes` and `chatbot_submissions` access exclusively to `isSuperAdmin` | M1 | Survey (Explorer 1, SEC-02) |
 | 3 | Firebase Storage Multi-Tenant Isolation Rules | Restrict bucket paths `tenants/{tenantId}/**` and `certificates/{tenantId}/**` strictly to matching tenant token | M1 | Survey (Explorer 1, SEC-03) |
 | 4 | HierarchyTree Tenant Safeguards | Prevent query fallback to all tenants when tenant is uninitialized; restrict tenant creation/suspension to SuperAdmin | M1 | Survey (Explorer 1, SEC-04) |
 | 5 | Cross-Tenant State Purge on Switch | Purge inventoryStore immediately upon `switchTenant` to prevent transient data leakage | M1 | Survey (Explorer 1, SEC-05) |
@@ -75,7 +76,7 @@
 - `src/utils/metrologyCore.js`: Core metrological calculation routines & date calculations
 - `src/store/authStore.js`: Authentication state, session handling, tenant context
 - `src/store/inventoryStore.js`: Instruments, activities, plant verification logs, listener lifecycle
-- `src/services/instruments.js`: Service layer for instrument Firestore operations
+- `src/services/instruments.js`: Legacy service kept for standalone security test compatibility (runtime uses `inventoryStore.js`)
 - `src/components/HierarchyTree.jsx`: Multi-tenant organization tree
 - `src/pages/dashboard/`:
   - `Inventario.jsx`: Main equipment inventory grid and table

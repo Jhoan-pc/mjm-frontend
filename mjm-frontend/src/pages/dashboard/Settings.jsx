@@ -8,10 +8,9 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { useContentStore } from '../../store/contentStore';
 import HierarchyTree from '../../components/HierarchyTree';
-import { collection, addDoc, serverTimestamp, getDocs, getDoc, query, where, deleteDoc, doc, updateDoc, setDoc } from 'firebase/firestore';
-import { initializeApp, getApps } from 'firebase/app';
-import { createUserWithEmailAndPassword, getAuth, signOut } from 'firebase/auth';
-import { db, auth, firebaseConfig } from '../../config/firebase';
+import { collection, addDoc, serverTimestamp, getDocs, getDoc, query, where, deleteDoc, doc, updateDoc } from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
+import { db, auth, functions } from '../../config/firebase';
 import { useAuthStore } from '../../store/authStore';
 import Cotizador from './Cotizador';
 import { useInventoryStore } from '../../store/inventoryStore';
@@ -427,6 +426,7 @@ const CRMAdminView = () => {
         color_institucional_principal: newTenantForm.color_principal || '#234c74',
         color_institucional_secundario: newTenantForm.color_secundario || '#f7931b',
         suscripcion_activa: true,
+        estadoSuscripcion: 'activo_saas',
         suscripcion_monto: montoCobrado,
         suscripcion_socio_monto: montoCobrado * 0.5,
         suscripcion_inicio: new Date().toISOString().split('T')[0],
@@ -437,32 +437,20 @@ const CRMAdminView = () => {
       const docRef = await addDoc(collection(db, 'tenants'), tenantPayload);
       const newTenantId = docRef.id;
 
-      // Crear usuario administrador inicial de la empresa de forma segura (sin desloguear al superadmin)
+      // Crear usuario administrador inicial de la empresa vía Cloud Function (con Custom Claims)
       if (newTenantForm.admin_email && newTenantForm.admin_password) {
         try {
-          let secondaryApp = getApps().find((a) => a.name === 'SecondaryUserCreator');
-          if (!secondaryApp) {
-            secondaryApp = initializeApp(firebaseConfig, 'SecondaryUserCreator');
-          }
-          const secondaryAuth = getAuth(secondaryApp);
-          const cred = await createUserWithEmailAndPassword(
-            secondaryAuth,
-            newTenantForm.admin_email.trim(),
-            newTenantForm.admin_password
-          );
-
-          await setDoc(doc(db, 'usuarios', cred.user.uid), {
-            nombre: newTenantForm.admin_nombre || newTenantForm.nombre_empresa,
+          const provisionErpUser = httpsCallable(functions, 'provisionErpUser');
+          await provisionErpUser({
             email: newTenantForm.admin_email.trim(),
+            password: newTenantForm.admin_password,
+            nombre: newTenantForm.admin_nombre || newTenantForm.nombre_empresa,
             tenantId: newTenantId,
             rol: 'cliente_admin',
-            createdAt: serverTimestamp(),
             activo: true,
           });
-
-          await signOut(secondaryAuth);
         } catch (uErr) {
-          console.warn("Usuario inicial no se pudo crear en Firebase Auth:", uErr);
+          console.warn("Usuario inicial no se pudo crear vía provisionErpUser:", uErr);
           alert(`Empresa creada con ID [${newTenantId}], pero la creación del usuario inicial reportó: ${uErr.message}`);
         }
       }
@@ -497,7 +485,7 @@ const CRMAdminView = () => {
     }
   };
 
-  // Crear Usuario asociado a un Tenant (sin perder la sesión del SuperAdmin)
+  // Crear Usuario asociado a un Tenant vía Cloud Function (con Custom Claims sin perder sesión)
   const handleCreateUser = async () => {
     if (!userForm.email || !userForm.password || !userForm.nombre) {
       alert("Por favor complete todos los datos requeridos");
@@ -505,26 +493,17 @@ const CRMAdminView = () => {
     }
     setUserSaving(true);
     try {
-      let secondaryApp = getApps().find((a) => a.name === 'SecondaryUserCreator');
-      if (!secondaryApp) {
-        secondaryApp = initializeApp(firebaseConfig, 'SecondaryUserCreator');
-      }
-      const secondaryAuth = getAuth(secondaryApp);
-      const credential = await createUserWithEmailAndPassword(secondaryAuth, userForm.email.trim(), userForm.password);
-      const uid = credential.user.uid;
-
-      await setDoc(doc(db, 'usuarios', uid), {
+      const provisionErpUser = httpsCallable(functions, 'provisionErpUser');
+      await provisionErpUser({
         nombre: userForm.nombre.trim(),
         email: userForm.email.trim(),
+        password: userForm.password,
         tenantId: selectedTenant.id,
         rol: userForm.rol,
         planta: userForm.plantaAsignada || null,
         seccion: userForm.seccionAsignada || null,
-        createdAt: serverTimestamp(),
         activo: true,
       });
-
-      await signOut(secondaryAuth);
 
       alert(`✅ Usuario ${userForm.email} registrado y vinculado a ${selectedTenant.nombre_empresa} exitosamente`);
       setShowUserModal(false);
@@ -550,6 +529,7 @@ const CRMAdminView = () => {
 
       await updateDoc(doc(db, 'tenants', selectedTenant.id), {
         suscripcion_activa: true,
+        estadoSuscripcion: 'activo_saas',
         suscripcion_monto: val,
         suscripcion_socio_monto: socioMonto, // 50% de ganancia de desarrollo
         suscripcion_inicio: payForm.fechaInicio,
@@ -579,7 +559,8 @@ const CRMAdminView = () => {
 
     try {
       await updateDoc(doc(db, 'tenants', tenantItem.id), {
-        suscripcion_activa: nextStatus
+        suscripcion_activa: nextStatus,
+        estadoSuscripcion: nextStatus ? 'activo_saas' : 'suspendido'
       });
       alert(`Cliente ${nextStatus ? 'ACTIVADO' : 'SUSPENDIDO'} exitosamente.`);
       fetchTenants();
@@ -788,13 +769,14 @@ const CRMAdminView = () => {
                   onChange={e => setUserForm({...userForm, rol: e.target.value})}
                   className="w-full mt-1 p-3 bg-gray-50 border-none rounded-xl text-xs font-bold cursor-pointer"
                 >
-                  <option value="admin">Administrador General del Cliente</option>
-                  <option value="cliente_planta">Operador de Planta</option>
-                  <option value="cliente_seccion">Operador de Sección</option>
+                  <option value="cliente_admin">Administrador General del Cliente</option>
+                  <option value="comandante_bi">Comandante / BI Ejecutivo (Solo Lectura)</option>
+                  <option value="operador_panol">Operador de Pañol (Code128)</option>
+                  <option value="operador">Operador de Planta (Verificaciones)</option>
                 </select>
               </div>
 
-              {userForm.rol !== 'admin' && (
+              {userForm.rol !== 'cliente_admin' && (
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="text-[9px] font-black uppercase text-gray-400 tracking-wider">Nombre Planta</label>
@@ -1149,7 +1131,7 @@ const Settings = () => {
            {categories.map(cat => (
              <button
                 key={cat.id}
-                onClick={() => { setActiveCategory(cat.id); setActiveSub(Object.keys(subMenus[cat.id] || {})[0] || 'none'); }}
+                onClick={() => { setActiveCategory(cat.id); setActiveSub(subMenus[cat.id]?.[0]?.id || 'none'); }}
                 className={`px-6 py-3 rounded-xl flex items-center gap-3 transition-all ${activeCategory === cat.id ? 'bg-white dark:bg-zinc-900 shadow-xl text-mjm-navy dark:text-white' : 'text-gray-400 hover:text-gray-600 dark:hover:text-slate-200'}`}
              >
                 {cat.icon}

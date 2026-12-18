@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test test/metrology.test.js test/panol.test.js test/biComando.test.js",
+    "test": "node --test test/metrology.test.js test/panol.test.js test/biComando.test.js test/certificateEval.test.js test/erpCore.test.js test/dateUtilsParity.test.js test/erpSimulador.test.js test/gembaBlackBox.test.js",
+    "test:rules": "firebase emulators:exec --only firestore \"node --test test/rules.test.mjs\"",
     "dev": "vite --port 3005",
     "build": "vite build",
     "preview": "vite preview"
@@ -27,6 +28,7 @@
     "zustand": "^5.0.12"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.0",
     "@vitejs/plugin-react": "^6.0.1",
     "autoprefixer": "^10.4.27",
     "postcss": "^8.5.8",

@@ -720,9 +720,15 @@ export default function HojaDeVida() {
                       </span>
                     </td>
                     <td className="px-4 py-2.5 text-center">
-                      <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-bold text-[10px]">
-                        <CheckCircle2 size={13} /> {log.conformidad_metrologica || log.declaracion_conformidad || 'Conforme'}
-                      </span>
+                      {(() => {
+                        const dictamen = log.conformidad_metrologica || log.declaracion_conformidad || 'Conforme';
+                        const isNoConforme = String(dictamen).toLowerCase().includes('no conforme');
+                        return (
+                          <span className={`inline-flex items-center gap-1 font-bold text-[10px] ${isNoConforme ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                            <CheckCircle2 size={13} /> {dictamen}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td className="px-4 py-2.5 text-right">
                       {log.certificado_url || log.certificadoUrl ? (

@@ -58,11 +58,49 @@ export const formatTenantsList = (tenantsList = []) => {
   return formatted;
 };
 
+const MJM_INTERNAL_TENANT_ID = 'mjm-interno';
+
+const isUserAccountActive = (userData) => {
+  if (!userData || userData.activo === false) return false;
+  if (typeof userData.fechaExpiracionAcceso === 'number' && userData.fechaExpiracionAcceso < Date.now()) {
+    return false;
+  }
+  return true;
+};
+
+const isTenantSubscriptionActive = (tenantData) => {
+  if (!tenantData) return false;
+  if (tenantData.estadoSuscripcion) {
+    return tenantData.estadoSuscripcion === 'activo_saas';
+  }
+  return tenantData.suscripcion_activa !== false;
+};
+
+const checkSuplenteGerenteActivo = async (userData, uid) => {
+  if (userData?.rol !== 'mjm_admin' || userData?.tenantId !== MJM_INTERNAL_TENANT_ID) return false;
+  try {
+    const paramSnap = await getDoc(doc(db, 'tenants', MJM_INTERNAL_TENANT_ID, 'erp_config', 'parametros'));
+    if (!paramSnap.exists()) return false;
+    const p = paramSnap.data() || {};
+    return (
+      p.modoAusenciaGerente === true &&
+      p.gerenteSuplenteUid === uid &&
+      typeof p.suplenciaHastaEpochMs === 'number' &&
+      p.suplenciaHastaEpochMs >= Date.now()
+    );
+  } catch (err) {
+    console.warn('[authStore] Error evaluando suplencia de gerencia:', err?.message || err);
+    return false;
+  }
+};
+
 export const useAuthStore = create((set, get) => ({
   isAuthenticated: false,
   user: null,
   tenant: null,
   allTenants: [],
+  shadowTenants: [],
+  isSuplenteGerenteActivo: false,
   loading: true,
   isSuperAdmin: false,
   isDarkMode: false,
@@ -147,14 +185,18 @@ export const useAuthStore = create((set, get) => ({
     if (selected) {
       set({ tenant: selected });
 
-      // Actualizar sesión persistida si es sesión local
-      const mockSession = localStorage.getItem('mjm_mock_session');
-      if (mockSession) {
-        try {
-          const parsed = JSON.parse(mockSession);
-          parsed.tenant = selected;
-          localStorage.setItem('mjm_mock_session', JSON.stringify(parsed));
-        } catch (_) {}
+      // Solo persistir mjm_mock_session en Modo Demo
+      if (get().isDemoMode) {
+        const mockSession = localStorage.getItem('mjm_mock_session');
+        if (mockSession) {
+          try {
+            const parsed = JSON.parse(mockSession);
+            parsed.tenant = selected;
+            localStorage.setItem('mjm_mock_session', JSON.stringify(parsed));
+          } catch (err) {
+            console.warn('[authStore] No se pudo actualizar mjm_mock_session:', err?.message || err);
+          }
+        }
       }
 
       // Actualizar variables CSS de marca
@@ -168,6 +210,35 @@ export const useAuthStore = create((set, get) => ({
     }
   },
 
+  // 🔀 Conmutador restringido de Shadow Tenants para mjm_gerente / mjm_admin
+  switchShadowTenant: async (targetTenantId) => {
+    const { user, isSuperAdmin, shadowTenants, switchTenant } = get();
+    const puedeConmutar =
+      isSuperAdmin ||
+      (user?.tenantId === MJM_INTERNAL_TENANT_ID && ['mjm_gerente', 'mjm_admin'].includes(user?.rol));
+    if (!puedeConmutar || !targetTenantId) return;
+
+    if (targetTenantId === MJM_INTERNAL_TENANT_ID) {
+      await switchTenant(MJM_INTERNAL_TENANT_ID);
+      return;
+    }
+
+    const found = shadowTenants.find((t) => t.id === targetTenantId);
+    if (found && found.estadoSuscripcion === 'gestion_interna_mjm') {
+      await switchTenant(found);
+      return;
+    }
+
+    try {
+      const snap = await getDoc(doc(db, 'tenants', targetTenantId));
+      if (snap.exists() && snap.data()?.estadoSuscripcion === 'gestion_interna_mjm') {
+        await switchTenant({ id: snap.id, ...snap.data() });
+      }
+    } catch (err) {
+      console.warn('Error al conmutar a Shadow Tenant:', err?.message || err);
+    }
+  },
+
   // 🛡️ Inicialización de sesión y escucha de Firebase en tiempo real
   initializeAuth: () => {
     return onAuthStateChanged(auth, async (firebaseUser) => {
@@ -176,21 +247,36 @@ export const useAuthStore = create((set, get) => ({
           const userDoc = await getDoc(doc(db, 'usuarios', firebaseUser.uid));
           if (userDoc.exists()) {
             const userData = userDoc.data();
+            if (!isUserAccountActive(userData)) {
+              throw new Error('Cuenta desactivada o acceso temporal expirado.');
+            }
+
             const isSuper =
               userData.rol === 'superadmin' ||
               userData.rol === 'sys_admin' ||
-              userData.isSuperAdmin === true ||
-              firebaseUser.email === 'admin@mjm.com' ||
-              firebaseUser.email === 'proyectos@asesoriasmjm.com';
+              userData.isSuperAdmin === true;
 
             let tenantData = null;
             let allTenantsList = [];
+            let shadowList = [];
 
             if (isSuper) {
               try {
                 const snap = await getDocs(collection(db, 'tenants'));
                 allTenantsList = formatTenantsList(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-              } catch (_) {}
+                shadowList = allTenantsList.filter((t) => t.estadoSuscripcion === 'gestion_interna_mjm');
+              } catch (err) {
+                console.warn('No se pudieron cargar tenants en initializeAuth (superadmin):', err?.message || err);
+              }
+            } else if (userData.tenantId === MJM_INTERNAL_TENANT_ID && ['mjm_gerente', 'mjm_admin'].includes(userData.rol)) {
+              try {
+                const snap = await getDocs(collection(db, 'tenants'));
+                shadowList = snap.docs
+                  .map((d) => ({ id: d.id, ...d.data() }))
+                  .filter((t) => t.estadoSuscripcion === 'gestion_interna_mjm');
+              } catch (err) {
+                console.warn('No se pudieron cargar shadow tenants en initializeAuth:', err?.message || err);
+              }
             }
 
             if (userData.tenantId) {
@@ -200,15 +286,29 @@ export const useAuthStore = create((set, get) => ({
               }
             }
 
-            if (!tenantData && allTenantsList.length > 0) {
-              tenantData = isSuper ? resolveDefaultMjmTenant(allTenantsList) : allTenantsList[0];
+            if (!isSuper && !tenantData) {
+              throw new Error('Tenant no encontrado o sin permisos (fail-closed).');
             }
+
+            if (!isSuper && userData.tenantId !== MJM_INTERNAL_TENANT_ID && !isTenantSubscriptionActive(tenantData)) {
+              throw new Error('Suscripción inactiva o gestionada internamente.');
+            }
+
+            if (!tenantData && isSuper) {
+              tenantData = allTenantsList.length > 0
+                ? resolveDefaultMjmTenant(allTenantsList)
+                : resolveDefaultMjmTenant([]);
+            }
+
+            const suplenteActivo = await checkSuplenteGerenteActivo(userData, firebaseUser.uid);
 
             set({
               isAuthenticated: true,
               user: { id: firebaseUser.uid, ...userData },
-              tenant: tenantData || resolveDefaultMjmTenant(allTenantsList),
+              tenant: tenantData,
               allTenants: allTenantsList,
+              shadowTenants: shadowList,
+              isSuplenteGerenteActivo: suplenteActivo,
               isSuperAdmin: isSuper,
               isDemoMode: false,
               loading: false,
@@ -216,10 +316,10 @@ export const useAuthStore = create((set, get) => ({
             return;
           }
         } catch (error) {
-          console.warn("Fallo lectura de usuario en Firestore. Cerrando sesión por seguridad:", error);
+          console.warn("Fallo validación de usuario/tenant en Firestore. Cerrando sesión por seguridad:", error?.message || error);
         }
 
-        // Fail-closed: usuario autenticado sin perfil válido en 'usuarios' no accede
+        // Fail-closed: usuario autenticado sin perfil o tenant válido no accede
         try {
           await signOut(auth);
         } catch (signOutErr) {
@@ -230,6 +330,8 @@ export const useAuthStore = create((set, get) => ({
           user: null,
           tenant: null,
           allTenants: [],
+          shadowTenants: [],
+          isSuplenteGerenteActivo: false,
           isSuperAdmin: false,
           isDemoMode: false,
           loading: false,
@@ -263,7 +365,8 @@ export const useAuthStore = create((set, get) => ({
 
             // Purgar sesiones locales no-demo heredadas
             localStorage.removeItem('mjm_mock_session');
-          } catch (_) {
+          } catch (err) {
+            console.warn('[authStore] Sesión demo corrupta descartada:', err?.message || err);
             localStorage.removeItem('mjm_mock_session');
           }
         }
@@ -302,6 +405,11 @@ export const useAuthStore = create((set, get) => ({
       }
 
       const userData = userDoc.data();
+      if (!isUserAccountActive(userData)) {
+        await signOut(auth);
+        throw new Error('Tu acceso se encuentra desactivado o expiró. Contacta a Gerencia MJM.');
+      }
+
       const isSuper =
         userData.rol === 'superadmin' ||
         userData.rol === 'sys_admin' ||
@@ -309,34 +417,59 @@ export const useAuthStore = create((set, get) => ({
 
       let tenantData = null;
       let allTenants = [];
+      let shadowList = [];
 
       if (isSuper) {
         try {
           const snap = await getDocs(collection(db, 'tenants'));
           allTenants = formatTenantsList(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-        } catch (_) {}
+          shadowList = allTenants.filter((t) => t.estadoSuscripcion === 'gestion_interna_mjm');
+        } catch (err) {
+          console.warn('No se pudieron cargar tenants en login (superadmin):', err?.message || err);
+        }
+      } else if (userData.tenantId === MJM_INTERNAL_TENANT_ID && ['mjm_gerente', 'mjm_admin'].includes(userData.rol)) {
+        try {
+          const snap = await getDocs(collection(db, 'tenants'));
+          shadowList = snap.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .filter((t) => t.estadoSuscripcion === 'gestion_interna_mjm');
+        } catch (err) {
+          console.warn('No se pudieron cargar shadow tenants en login:', err?.message || err);
+        }
       }
 
       if (userData.tenantId) {
         const tenantDoc = await getDoc(doc(db, 'tenants', userData.tenantId));
         if (tenantDoc.exists()) {
           tenantData = { id: tenantDoc.id, ...tenantDoc.data() };
-          if (tenantData.suscripcion_activa === false && !isSuper) {
-            await signOut(auth);
-            throw new Error('Esta cuenta corporativa se encuentra suspendida por vencimiento de suscripción. Comuníquese con Asesorías Integrales MJM.');
-          }
         }
       }
 
-      if (!tenantData && allTenants.length > 0) {
-        tenantData = isSuper ? resolveDefaultMjmTenant(allTenants) : allTenants[0];
+      if (!isSuper && !tenantData) {
+        await signOut(auth);
+        throw new Error('No se encontró la empresa asignada a tu cuenta.');
       }
+
+      if (!isSuper && userData.tenantId !== MJM_INTERNAL_TENANT_ID && !isTenantSubscriptionActive(tenantData)) {
+        await signOut(auth);
+        throw new Error('Esta cuenta corporativa se encuentra suspendida o gestionada internamente. Comuníquese con Asesorías Integrales MJM.');
+      }
+
+      if (!tenantData && isSuper) {
+        tenantData = allTenants.length > 0
+          ? resolveDefaultMjmTenant(allTenants)
+          : resolveDefaultMjmTenant([]);
+      }
+
+      const suplenteActivo = await checkSuplenteGerenteActivo(userData, cred.user.uid);
 
       set({
         isAuthenticated: true,
         user: { id: cred.user.uid, ...userData },
-        tenant: tenantData || resolveDefaultMjmTenant(allTenants),
+        tenant: tenantData,
         allTenants,
+        shadowTenants: shadowList,
+        isSuplenteGerenteActivo: suplenteActivo,
         isSuperAdmin: isSuper,
         isDemoMode: false,
         loading: false
@@ -383,6 +516,8 @@ export const useAuthStore = create((set, get) => ({
         user: demoUser,
         tenant: tenantData,
         allTenants: [],
+        shadowTenants: [],
+        isSuplenteGerenteActivo: false,
         isDemoMode: true,
         isSuperAdmin: false,
         loading: false
@@ -423,19 +558,25 @@ export const useAuthStore = create((set, get) => ({
     // 🧹 Purgar inmediatamente la memoria efímera del Sandbox
     try {
       useInventoryStore.getState().resetDemoData();
-    } catch (_) {}
+    } catch (err) {
+      console.warn('[authStore] Aviso al resetear datos demo en logout:', err?.message || err);
+    }
 
     set({
       isAuthenticated: false,
       user: null,
       tenant: null,
       allTenants: [],
+      shadowTenants: [],
+      isSuplenteGerenteActivo: false,
       isDemoMode: false,
       isSuperAdmin: false,
       loading: false
     });
     try {
       await signOut(auth);
-    } catch (_) {}
+    } catch (err) {
+      console.warn('[authStore] Aviso en signOut(auth):', err?.message || err);
+    }
   }
 }));

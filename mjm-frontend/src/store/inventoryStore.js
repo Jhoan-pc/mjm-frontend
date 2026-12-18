@@ -368,7 +368,7 @@ export const useInventoryStore = create((set, get) => ({
         id: `demo_act_${Date.now()}`,
         ...activityData,
         tenantId: 'sandboxdemo',
-        estado: 'todo',
+        estado: activityData.estado || 'todo',
         createdAt: new Date().toISOString(),
         isEphemeral: true
       };
@@ -386,7 +386,7 @@ export const useInventoryStore = create((set, get) => ({
       await addDoc(collection(db, 'activities'), {
         ...activityData,
         tenantId: targetTenantId,
-        estado: 'todo',
+        estado: activityData.estado || 'todo',
         createdAt: serverTimestamp()
       });
     } catch (e) {

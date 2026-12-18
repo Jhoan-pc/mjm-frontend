@@ -26,9 +26,25 @@ import {
 import { useNavigate, useLocation, Link, Outlet } from 'react-router-dom';
 import mjmLogo from '../assets/mjm-logo-main.jpg';
 import { BUILD_INFO } from '../config/version';
+import { ROLES_INTERNOS_MJM, MJM_INTERNAL_TENANT_ID } from '../utils/erpCore';
+import { getBreadcrumbLabel, getErpNavItems, getRoleBadgeInfo } from '../utils/erpNav';
+import ShadowTenantSwitcher from '../components/erp/ShadowTenantSwitcher';
 
 export default function DashboardLayout() {
-  const { user, tenant, logout, isDarkMode, toggleDarkMode, isDemoMode, isSuperAdmin, allTenants, switchTenant } = useAuthStore();
+  const {
+    user,
+    tenant,
+    logout,
+    isDarkMode,
+    toggleDarkMode,
+    isDemoMode,
+    isSuperAdmin,
+    allTenants,
+    shadowTenants,
+    isSuplenteGerenteActivo,
+    switchTenant,
+    switchShadowTenant,
+  } = useAuthStore();
   const { activities, loadActivities } = useInventoryStore();
   const [isSidebarOpen, setSidebarOpen] = useState(false);
   const [isDesktopSidebarOpen, setIsDesktopSidebarOpen] = useState(() => {
@@ -104,10 +120,13 @@ export default function DashboardLayout() {
 
   useEffect(() => {
     if (tenant?.id) {
+      if (tenant.id === MJM_INTERNAL_TENANT_ID && ['mjm_contadora', 'mjm_apoyo'].includes(user?.rol)) {
+        return undefined;
+      }
       const unsubscribe = loadActivities(tenant.id);
       return () => unsubscribe && unsubscribe();
     }
-  }, [tenant?.id, loadActivities]);
+  }, [tenant?.id, user?.rol, loadActivities]);
 
   const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
   const stats = useMemo(() => {
@@ -137,7 +156,24 @@ export default function DashboardLayout() {
     </div>
   );
 
+  const erpRoleBadge = getRoleBadgeInfo(user?.rol);
+  const canSeeErpNav =
+    tenant?.features?.erp_mjm === true &&
+    (isSuperAdmin || ROLES_INTERNOS_MJM.includes(user?.rol));
+  const erpNavItems = useMemo(
+    () => (canSeeErpNav ? getErpNavItems({ rol: user?.rol, isSuperAdmin, isSuplenteGerenteActivo }) : []),
+    [canSeeErpNav, user?.rol, isSuperAdmin, isSuplenteGerenteActivo]
+  );
+
   const navSections = [
+    ...(erpNavItems.length > 0 ? [{
+      title: 'ERP MJM',
+      items: erpNavItems.map((it) => ({
+        name: it.label,
+        path: it.path,
+        icon: <ShieldCheck size={19} />,
+      })),
+    }] : []),
     {
       title: 'Activos & Gestión',
       items: [
@@ -393,18 +429,7 @@ export default function DashboardLayout() {
                  <span>Gestión Metrológica</span>
                  <ChevronRight size={9} className="opacity-40 shrink-0" />
                  <span className="text-mjm-navy dark:text-[#f7931b] font-bold truncate">
-                    {(() => {
-                      const path = location.pathname.split('/').pop() || 'overview';
-                      if (path === 'calendario') return 'Cronograma de Calibración';
-                      if (path === 'inventario') return 'Inventario de Activos';
-                      if (path === 'kanban') return 'Gestión Operativa';
-                      if (path === 'ia-lab') return 'Confirmación Metrológica (ISO 10012)';
-                      if (path === 'aseguramiento') return 'Comprobación Metrológica en Planta';
-                      if (path === 'panol') return 'Pañol & Préstamos';
-                      if (path === 'bi-comando') return 'BI Ejecutivo de Comando';
-                      if (path === 'settings') return 'Ajustes del Sistema';
-                      return 'Tablero General';
-                    })()}
+                    {getBreadcrumbLabel(location.pathname)}
                  </span>
               </div>
            </div>
@@ -430,6 +455,14 @@ export default function DashboardLayout() {
                 </div>
               )}
 
+              <ShadowTenantSwitcher
+                isSuperAdmin={isSuperAdmin}
+                user={user}
+                tenant={tenant}
+                shadowTenants={shadowTenants}
+                onSwitch={switchShadowTenant}
+              />
+
               {/* BADGE DE ROL / MODO */}
               <div className="hidden sm:flex shrink-0">
                 {isDemo ? (
@@ -451,6 +484,10 @@ export default function DashboardLayout() {
                 ) : user?.rol === 'operador' ? (
                   <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30 flex items-center gap-1 shadow-xs">
                     <ShieldCheck size={9} /> Operador Planta
+                  </span>
+                ) : erpRoleBadge ? (
+                  <span className={`px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider border flex items-center gap-1 shadow-xs ${erpRoleBadge.cls}`}>
+                    <ShieldCheck size={9} /> {erpRoleBadge.label}{isSuplenteGerenteActivo ? ' · Suplente' : ''}
                   </span>
                 ) : (
                   <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-emerald-500/10 text-emerald-600 border border-emerald-500/30 flex items-center gap-1 shadow-xs">

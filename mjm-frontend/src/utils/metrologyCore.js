@@ -195,3 +195,177 @@ export const calculateMetrologicalCheck = ({
     isGuardBandWarning: declaracion === 'Zona de Duda'
   };
 };
+
+/**
+ * Normaliza textos de magnitud o unidades de certificados ONAC a los 5 enums canónicos de SPEC.md §3.1.
+ */
+export const normalizeMagnitudeEnum = (rawMagnitude = '', rawUnit = '') => {
+  const txt = `${rawMagnitude} ${rawUnit}`.toLowerCase();
+  if (/(el[eé]ctric|tensi[oó]n|corriente|resistencia|ohmi|volt|amper|\bmv\b|\bkv\b|\bma\b|\bm?ω|\bohm|\bhz\b)/i.test(txt)) {
+    return 'Electricidad / Electrónica';
+  }
+  if (/(presi[oó]n|vac[ií]o|\bpsi\b|\bbar\b|\bkpa\b|\bmpa\b|\bpa\b)/i.test(txt)) {
+    return 'Presión / Vacío';
+  }
+  if (/(temperat|humedad|higro|term[oó]|\b°c\b|\b°f\b|%hr|%rh)/i.test(txt)) {
+    return 'Temperatura / Humedad';
+  }
+  if (/(masa|pesaj|balanza|b[aá]scula|pesa|\bkg\b|\bmg\b|\bg\b)/i.test(txt)) {
+    return 'Masa / Pesaje';
+  }
+  return 'Longitud / Dimensional';
+};
+
+const toFiniteNumber = (val) => {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+  if (val === null || val === undefined || val === '') return null;
+  const cleaned = String(val).replace(/,/g, '.').replace(/[±\s]/g, '');
+  const match = cleaned.match(/[-+]?\d+(?:\.\d+)?/);
+  if (!match) return null;
+  const num = Number(match[0]);
+  return Number.isFinite(num) ? num : null;
+};
+
+/**
+ * Evalúa determinísticamente un certificado extraído con múltiples grupos/escalas bajo ISO 10012 / JCGM 106.
+ * La IA extrae valores numéricos puros; este motor calcula errores normalizados, consumo EMP y veredictos.
+ */
+export const evaluateCalibrationCertificate = (extractedCert = {}, options = {}) => {
+  const { empOverrides = {}, defaultEmp = null, reglaDecision = 'guard_band' } = options;
+  const rawGroups = Array.isArray(extractedCert.grupos_calibracion) ? extractedCert.grupos_calibracion : [];
+
+  const parsedDefaultEmp = toFiniteNumber(defaultEmp);
+  const evaluatedGroups = rawGroups.map((group, idx) => {
+    const groupId = group.id || `grupo_${idx + 1}`;
+    const tipoDesviacion = group.tipo_desviacion === 'correccion' ? 'correccion' : 'error';
+    const overrideEmp = toFiniteNumber(empOverrides[groupId]);
+    const suggestedEmp = toFiniteNumber(group.emp_sugerido);
+
+    // En certificados multi-escala (varios grupos con unidades distintas), defaultEmp solo aplica si hay 1 grupo o si no hay override
+    const emp = (overrideEmp !== null && overrideEmp > 0)
+      ? overrideEmp
+      : (rawGroups.length <= 1 && parsedDefaultEmp !== null && parsedDefaultEmp > 0)
+        ? parsedDefaultEmp
+        : (suggestedEmp !== null && suggestedEmp > 0)
+          ? suggestedEmp
+          : null;
+
+    const rawPoints = Array.isArray(group.puntos) ? group.puntos : [];
+    const puntos = rawPoints.map((p) => {
+      const repErr = toFiniteNumber(p.error_reportado ?? p.error);
+      const patronNum = toFiniteNumber(p.patron);
+      const instNum = toFiniteNumber(p.instrumento);
+      // Si el lab reporta "Corrección" (Patrón - Instrumento), el error de indicación es -Corrección
+      let errorVal = repErr !== null
+        ? (tipoDesviacion === 'correccion' ? Number((-repErr).toFixed(6)) : Number(repErr.toFixed(6)))
+        : (patronNum !== null && instNum !== null ? Number((instNum - patronNum).toFixed(6)) : 0);
+
+      const uVal = Math.abs(toFiniteNumber(p.incertidumbre) ?? 0);
+
+      if (emp !== null && emp > 0) {
+        const check = calculateMetrologicalCheck({
+          valorPatron: 0,
+          valorLeido: errorVal,
+          tolerancia: emp,
+          incertidumbre: uVal,
+          reglaDecision
+        });
+        return {
+          ...p,
+          errorVal,
+          incertidumbreVal: uVal,
+          totalDev: check.totalDev,
+          consumoPct: check.consumoPct,
+          consumoTotalPct: check.consumoTotalPct,
+          declaracion: check.declaracion
+        };
+      }
+
+      return {
+        ...p,
+        errorVal,
+        incertidumbreVal: uVal,
+        totalDev: Number((Math.abs(errorVal) + uVal).toFixed(6)),
+        consumoPct: null,
+        consumoTotalPct: null,
+        declaracion: 'Pendiente EMP'
+      };
+    });
+
+    let worstPoint = null;
+    for (const pt of puntos) {
+      if (!worstPoint || pt.totalDev > worstPoint.totalDev) {
+        worstPoint = pt;
+      }
+    }
+
+    let veredictoGrupo = 'Pendiente EMP';
+    if (emp !== null && emp > 0 && puntos.length > 0) {
+      if (puntos.some((pt) => pt.declaracion === 'No Conforme')) veredictoGrupo = 'No Conforme';
+      else if (puntos.some((pt) => pt.declaracion === 'Zona de Duda')) veredictoGrupo = 'Zona de Duda';
+      else veredictoGrupo = 'Conforme';
+    } else if (puntos.length === 0) {
+      veredictoGrupo = 'Pendiente EMP';
+    }
+
+    return {
+      id: groupId,
+      funcion: group.funcion || 'Medición General',
+      intervalo: group.intervalo || extractedCert.rango || '',
+      unidad: group.unidad || extractedCert.unidad || '',
+      tipo_desviacion: tipoDesviacion,
+      emp,
+      emp_sugerido: suggestedEmp,
+      puntos,
+      worstError: worstPoint ? worstPoint.errorVal : 0,
+      worstU: worstPoint ? worstPoint.incertidumbreVal : 0,
+      maxTotalDev: worstPoint ? worstPoint.totalDev : 0,
+      maxConsumoPct: worstPoint ? worstPoint.consumoTotalPct : null,
+      worstNominal: worstPoint ? worstPoint.nominal : null,
+      veredicto: veredictoGrupo
+    };
+  });
+
+  // Veredicto global por prioridad de riesgo
+  let veredicto = 'Pendiente EMP';
+  if (evaluatedGroups.some((g) => g.veredicto === 'No Conforme')) {
+    veredicto = 'No Conforme';
+  } else if (evaluatedGroups.some((g) => g.veredicto === 'Zona de Duda')) {
+    veredicto = 'Zona de Duda';
+  } else if (evaluatedGroups.length > 0 && evaluatedGroups.every((g) => g.veredicto === 'Conforme')) {
+    veredicto = 'Conforme';
+  }
+
+  // Grupo más crítico para resumen ejecutivo
+  const worstGroup = evaluatedGroups.reduce((acc, g) => {
+    if (!acc) return g;
+    const gScore = g.veredicto === 'No Conforme' ? 3 : g.veredicto === 'Zona de Duda' ? 2 : g.veredicto === 'Conforme' ? 1 : 0;
+    const aScore = acc.veredicto === 'No Conforme' ? 3 : acc.veredicto === 'Zona de Duda' ? 2 : acc.veredicto === 'Conforme' ? 1 : 0;
+    if (gScore !== aScore) return gScore > aScore ? g : acc;
+    return (g.maxConsumoPct ?? -1) > (acc.maxConsumoPct ?? -1) ? g : acc;
+  }, null);
+
+  const aptitud_de_uso = veredicto === 'Conforme'
+    ? 'Apto para uso sin restricciones'
+    : veredicto === 'Zona de Duda'
+      ? 'Uso condicionado (Zona de Duda JCGM 106 — revisar banda de guardia)'
+      : veredicto === 'No Conforme'
+        ? 'No apto para uso — requiere ajuste, mantenimiento correctivo o baja'
+        : 'Pendiente definir EMP de proceso por escala para emitir dictamen';
+
+  const dictamen_parrafo = worstGroup
+    ? `Evaluación determinista ISO 10012 / JCGM 106 para ${extractedCert.instrumento || 'el instrumento'} (${evaluatedGroups.length} ${evaluatedGroups.length === 1 ? 'grupo' : 'grupos'} evaluados). Escala crítica: ${worstGroup.funcion}${worstGroup.intervalo ? ` (${worstGroup.intervalo})` : ''}, peor desviación |E|+U = ${worstGroup.maxTotalDev} ${worstGroup.unidad} en punto ${worstGroup.worstNominal ?? 'N/A'}${worstGroup.emp ? ` frente a EMP = ±${worstGroup.emp} ${worstGroup.unidad} (${worstGroup.maxConsumoPct}% consumo)` : ' (sin EMP asignado)'}. Veredicto global: ${veredicto}.`
+    : 'No se detectaron tablas de calibración evaluables en el certificado.';
+
+  return {
+    veredicto,
+    aptitud_de_uso,
+    dictamen_parrafo,
+    grupos: evaluatedGroups,
+    worstGroup,
+    error_maximo: worstGroup ? String(worstGroup.worstError) : '0',
+    incertidumbre: worstGroup ? String(worstGroup.worstU) : '0',
+    criterio_valor: worstGroup && worstGroup.emp ? String(worstGroup.emp) : '0',
+    unidad: worstGroup ? worstGroup.unidad : (extractedCert.unidad || '')
+  };
+};
