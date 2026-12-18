@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { DEFAULT_MARGENES_POR_LINEA } from '../src/utils/erpCore.js';
 
-const require = createRequire(import.meta.url);
+const requireFunctions = createRequire(new URL('../functions/package.json', import.meta.url));
 const isDryRun = process.argv.includes('--dry-run');
 const nowIso = new Date().toISOString();
 
@@ -68,8 +68,8 @@ async function run() {
     return;
   }
 
-  const { initializeApp, getApps } = require('../functions/node_modules/firebase-admin/app');
-  const { getFirestore } = require('../functions/node_modules/firebase-admin/firestore');
+  const { initializeApp, getApps } = requireFunctions('firebase-admin/app');
+  const { getFirestore } = requireFunctions('firebase-admin/firestore');
 
   if (!getApps().length) {
     initializeApp({ projectId: process.env.GCLOUD_PROJECT || 'mjm-core-bd' });
