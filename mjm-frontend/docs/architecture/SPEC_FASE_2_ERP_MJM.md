@@ -1,7 +1,7 @@
 # 🛡️ MJM ERP Administrativo & Operativo (Fase 2) — Contrato Canónico de Arquitectura (`SPEC_FASE_2_ERP_MJM.md`)
 
 > **Documento Canónico de Especificación (Spec-Anchored — `/arquitecto`)**  
-> **Versión:** 2.5.0 (Hitos 1–5 + Malla de Seguridad Caja Negra implementados y verificados en local: `52/52` tests PASS, `vite build` OK)  
+> **Versión:** 2.5.0 (Hitos 1–5 + Malla de Seguridad Caja Negra implementados y verificados en local: `53/53` tests PASS, `vite build` OK)  
 > **Fecha:** 2026-12-18  
 > **Base Operativa:** `mjm-frontend` (Fase 1 `v2.1.0` + Fase 2 `v2.5.0` en local `http://localhost:3005`, **JavaScript puro + JSDoc**, sin TypeScript ni Zod en `package.json`)  
 > **Vínculos Canónicos:** [`SPEC.md`](../../SPEC.md) (`v2.1.0`) · [`PROJECT_ATLAS.md`](./PROJECT_ATLAS.md) (`v2.5.0`)  

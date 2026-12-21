@@ -280,9 +280,9 @@ sequenceDiagram
 
 ---
 
-## 8. 🔀 Convergencia Fase 2 (ERP MJM — `SPEC_FASE_2_ERP_MJM.md v2.4.1`)
+## 8. 🔀 Convergencia Fase 2 (ERP MJM — `SPEC_FASE_2_ERP_MJM.md v2.5.0`)
 
-> **Nota de Gobierno:** El `PROJECT_ATLAS.md v2.2.0` incluido en el paquete handoff de Fase 2 (basado en la foto previa `v2.0.5`) queda **absorbido y reemplazado** por este Atlas único `v2.4.1`, sin colisión de identificadores `RED-*`. Reglas operativas vigentes incorporadas en `v2.4.1`: suplencia temporal de Gerencia acotada a `mjm_admin` (`suplenciaHastaEpochMs` sin auto-renovación), calificación de leads habilitada para `mjm_admin`, jerarquía estricta en `provisionErpUser`/`revokeUserSession`, alta de Shadow Tenants vía `createShadowTenant`, Storage habilitado para Patrones Propios/Shadow Tenants, URL HTTPS descargable en `syncCertificateToClientTenant` y auto-explicación obligatoria en todas las vistas ERP (`REF-MANUAL-OPERATIVO-IN-SITU-DRAWER v3.0`).
+> **Nota de Gobierno:** El `PROJECT_ATLAS.md v2.2.0` incluido en el paquete handoff de Fase 2 (basado en la foto previa `v2.0.5`) queda **absorbido y reemplazado** por este Atlas único `v2.5.0`, sin colisión de identificadores `RED-*`. Reglas operativas vigentes incorporadas en `v2.5.0`: suplencia temporal de Gerencia acotada a `mjm_admin` (`suplenciaHastaEpochMs` sin auto-renovación), calificación de leads habilitada para `mjm_admin`, jerarquía estricta en `provisionErpUser`/`revokeUserSession`, alta de Shadow Tenants vía `createShadowTenant`, Storage habilitado para Patrones Propios/Shadow Tenants, URL HTTPS descargable en `syncCertificateToClientTenant` y auto-explicación obligatoria en todas las vistas ERP (`REF-MANUAL-OPERATIVO-IN-SITU-DRAWER v3.0`).
 
 | Tag Fase 1 | Estado / Destino en Fase 2 | Cómo se absorbe sin regresión |
 |---|---|---|
@@ -299,5 +299,5 @@ sequenceDiagram
 - **13 Módulos ERP (`/dashboard/erp/*`):** `ErpBuzonGerencia.jsx`, `ErpComercial.jsx`, `ErpCatalogo.jsx`, `ErpCotizador.jsx`, `ErpOrdenes.jsx`, `ErpLaboratorio.jsx`, `ErpLiberacion.jsx`, `ErpProyectosHitos.jsx`, `ErpTesoreria.jsx`, `ErpGastosCampo.jsx`, `ErpCronogramaGlobal.jsx`, `ErpSimuladorAseguramiento.jsx`, `ErpIndicadores.jsx` (y `ErpModuleShell.jsx`).
 - **Portales Públicos:** `src/pages/public/OfertaPublicaCliente.jsx` (`/oferta/:token`), `src/pages/public/EstadoPublicoOS.jsx` (`/estado/:token`).
 - **Backend & Scripts:** `functions/authz.js`, `functions/dateUtils.js`, `functions/index.js` (`provisionErpUser`, `revokeUserSession`, `createShadowTenant`, `getPublicOfferAndRecordEvent`, `uploadPublicQuoteAcceptance`, `getPublicOsStatus`, `syncCertificateToClientTenant`, `scheduledPostventaDaily`, `analyzeMetrologyCertificate`), `scripts/seed-erp-mjm.mjs`, `scripts/migrate_appsheet_erp.mjs`.
-- **Pruebas:** `52/52` PASS en `npm test` (8 suites: `metrology`, `panol`, `biComando`, `certificateEval`, `erpCore`, `dateUtilsParity`, `erpSimulador`, `gembaBlackBox`) + `test/rules.test.mjs` (`@firebase/rules-unit-testing@^5.0.0`).
-- **Pendientes Externos para Go-Live:** (1) Java JDK en host para correr `npm run test:rules`, (2) roles IAM de Cloud Build en `mjm-core-bd` para desplegar Cloud Functions, (3) 3 plantillas `.xlsx` reales de Siigo Nube + exportación AppSheet.
+- **Pruebas:** `53/53` PASS en `npm test` (8 suites: `metrology`, `panol`, `biComando`, `certificateEval`, `erpCore`, `dateUtilsParity`, `erpSimulador`, `gembaBlackBox`) + `test/rules.test.mjs` (`@firebase/rules-unit-testing@^5.0.0`).
+- **Pendientes Externos:** (1) Java JDK en host para correr `npm run test:rules` en emulador local, (2) códigos internos de Siigo Nube de Contadora + `.xlsx` de Comprobantes Contables + exportación real AppSheet.

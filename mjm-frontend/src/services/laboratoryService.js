@@ -58,7 +58,9 @@ export const laboratoryService = {
               especialidad: lab.especialidad,
               createdAt: serverTimestamp()
             });
-          } catch (_) {}
+          } catch (seedErr) {
+            console.warn("Aviso sembrando laboratorio por defecto:", seedErr?.message || seedErr);
+          }
         });
         return DEFAULT_LABORATORIES;
       }

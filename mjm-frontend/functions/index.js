@@ -221,7 +221,11 @@ exports.provisionErpUser = onCall({ region: "us-central1" }, async (request) => 
     try {
       const existingAuth = await auth.getUser(requestedUid);
       existingClaims = existingAuth.customClaims || {};
-    } catch (_) { /* si no existe en Auth, fallará abajo */ }
+    } catch (err) {
+      if (err?.code !== "auth/user-not-found") {
+        console.warn("[provisionErpUser] Aviso consultando Auth:", err?.message || err);
+      }
+    }
     const existingTenantId = existingData.tenantId || existingClaims.tenantId || null;
     targetCurrentRole =
       existingData.rol || existingClaims.rol || (existingClaims.isSuperAdmin ? "superadmin" : null);
@@ -748,7 +752,7 @@ exports.syncCertificateToClientTenant = onDocumentUpdated(
           tx.update(instRef, {
             certificado_url: httpsUrl,
             lastStatus: eq.resultadoConformidad || "Conforme",
-            estado: "Vigente",
+            estado: "Activo",
             "rutinas.calibracion_fecha_inicial": fechaCert,
             historial: FieldValue.arrayUnion(histEntry),
             updatedAt: nowIso,
@@ -762,7 +766,7 @@ exports.syncCertificateToClientTenant = onDocumentUpdated(
                 instrumentId: eq.instrumentId,
                 tipo: "Calibración",
                 fechaProgramada: nextDate,
-                estado: "Programada",
+                estado: "todo",
                 updatedAt: nowIso,
               },
               { merge: true }

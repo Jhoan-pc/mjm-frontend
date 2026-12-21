@@ -204,7 +204,7 @@ export default function ErpTesoreria() {
 
       {tab === 'caja' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <form onSubmit={(e) => { e.preventDefault(); registrarMovimientoCaja(movForm, user.id).then(() => notify('ok', 'Movimiento registrado.')); }} className="bg-white dark:bg-slate-900 border rounded-2xl p-4 space-y-2.5 h-fit">
+          <form onSubmit={(e) => { e.preventDefault(); registrarMovimientoCaja(movForm, user.id).then(() => notify('ok', 'Movimiento registrado.')).catch((err) => notify('err', err.message)); }} className="bg-white dark:bg-slate-900 border rounded-2xl p-4 space-y-2.5 h-fit">
             <h2 className="text-sm font-extrabold flex items-center gap-2"><Plus className="w-4 h-4 text-[#f7931b]" /> Nuevo Movimiento</h2>
             <select value={movForm.tipo} onChange={(e) => setMovForm({ ...movForm, tipo: e.target.value })} className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent">
               {['egreso_gasto_fijo', 'obligacion_tributaria', 'egreso_costo_os', 'egreso_imprevisto_reproceso', 'ingreso_factura'].map((t) => <option key={t} value={t}>{t}</option>)}
