@@ -103,8 +103,8 @@ const HojaDeVidaPrint = () => {
     ? 'Próximo Vencimiento' 
     : 'Activo Operativo';
 
-  const clientName = tenant?.nombre_empresa || 'CHALLENGER S.A.S.';
-  const assetCode = inst.codigoMJM || inst.codigo || 'MJM-009';
+  const clientName = tenant?.nombre_empresa || 'Empresa sin nombre';
+  const assetCode = inst.codigoMJM || inst.codigo || 'S/N';
   const emissionDate = new Date().toISOString().split('T')[0];
 
   // Cálculo inteligente de campos metrológicos de alto valor

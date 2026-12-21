@@ -141,7 +141,17 @@ export default function ChatbotSubmissions() {
                    <a href={`tel:${sub.phone}`} className="flex items-center justify-center gap-2 py-3 bg-gray-900 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-black transition-all">
                       <Phone size={12} /> Llamar
                    </a>
-                   <button className="flex items-center justify-center gap-2 py-3 bg-white border border-gray-200 text-gray-500 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-gray-50 transition-all">
+                   <button
+                     onClick={() => {
+                       const cleanPhone = String(sub.phone || '').replace(/\D+/g, '');
+                       if (cleanPhone) {
+                         window.open(`https://wa.me/${cleanPhone.startsWith('57') ? cleanPhone : `57${cleanPhone}`}`, '_blank', 'noopener,noreferrer');
+                       } else if (sub.email) {
+                         window.location.href = `mailto:${sub.email}`;
+                       }
+                     }}
+                     className="flex items-center justify-center gap-2 py-3 bg-white border border-gray-200 text-gray-500 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-gray-50 transition-all cursor-pointer"
+                   >
                       Gestionar <ChevronRight size={12} />
                    </button>
                 </div>

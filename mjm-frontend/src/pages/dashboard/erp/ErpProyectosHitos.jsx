@@ -1,29 +1,40 @@
 import React, { useState } from 'react';
-import { FolderKanban, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { FolderKanban, CheckCircle2, AlertTriangle, Plus, Upload } from 'lucide-react';
 import { useAuthStore } from '../../../store/authStore';
 import { useErpBootstrap } from '../../../hooks/useErpBootstrap';
-import ModuleProcessGuide from '../../../components/erp/ModuleProcessGuide';
-import ProcessTooltip from '../../../components/erp/ProcessTooltip';
-import { ERP_MODULE_GUIDES, ERP_TOOLTIPS } from '../../../utils/erpGuides';
+import {
+  ErpDataTable,
+  ErpDrawer,
+  ErpField,
+  ErpPageHeader,
+  ErpStatCard,
+  ErpStatusBadge,
+  ProcessTooltip,
+} from '../../../components/erp';
+import { ERP_TOOLTIPS } from '../../../utils/erpGuides';
 import { saveHitoProyecto, updateHitoEstado, uploadErpFile } from '../../../services/erpService';
 
 export default function ErpProyectosHitos() {
   const { user, isSuperAdmin, isSuplenteGerenteActivo } = useAuthStore();
   const { ordenes, hitosOs } = useErpBootstrap();
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [form, setForm] = useState({ osId: '', titulo: '', porcentajeCobro: 30, montoHitoCOP: 0, fechaCompromiso: '' });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
 
   const esDir = isSuperAdmin || user?.rol === 'mjm_gerente' || (user?.rol === 'mjm_admin' && isSuplenteGerenteActivo);
-  const osProyectos = (ordenes || []).filter((o) => !o.requiereIngresoEquipo);
+  const canCreateHito = isSuperAdmin || ['mjm_gerente', 'mjm_admin'].includes(user?.rol);
+  const osProyectos = (ordenes || []).filter((o) => !o.requiereIngresoEquipo && o.estado !== 'cancelada');
 
   const handleCreate = async (e) => {
     e.preventDefault();
     if (!form.osId) return;
+    const os = ordenes.find((o) => o.id === form.osId);
     setBusy(true);
     try {
-      await saveHitoProyecto(form);
+      await saveHitoProyecto({ ...form, clienteId: os?.clienteId || '', consecutivoOS: os?.consecutivoOS || '' });
       setForm({ ...form, titulo: '', montoHitoCOP: 0 });
+      setDrawerOpen(false);
       setMsg({ type: 'ok', text: 'Hito de proyecto registrado.' });
     } catch (err) {
       setMsg({ type: 'err', text: err.message });
@@ -33,6 +44,7 @@ export default function ErpProyectosHitos() {
   };
 
   const handleProgress = async (h, targetEstado, file) => {
+    if (targetEstado === 'en_curso' && !file) return;
     setBusy(true);
     try {
       let evidenciaUrl = h.evidenciaUrl || null;
@@ -41,7 +53,7 @@ export default function ErpProyectosHitos() {
         evidenciaUrl = up.url;
       }
       await updateHitoEstado(h.id, { estado: targetEstado, evidenciaUrl });
-      setMsg({ type: 'ok', text: `Hito "${h.titulo}" actualizado a ${targetEstado}.` });
+      setMsg({ type: 'ok', text: `Hito "${h.titulo}" actualizado.` });
     } catch (err) {
       setMsg({ type: 'err', text: err.message });
     } finally {
@@ -49,71 +61,93 @@ export default function ErpProyectosHitos() {
     }
   };
 
+  const aprobados = (hitosOs || []).filter((h) => h.estado === 'aprobado_cliente').length;
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border rounded-2xl p-5 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#234c74]/10 text-[#234c74] dark:text-[#f7931b] flex items-center justify-center">
-            <FolderKanban className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-extrabold">M6 · Proyectos por Hitos & Entregables</h1>
-              <ProcessTooltip {...ERP_TOOLTIPS.candadoContraPago} />
-            </div>
-            <p className="text-xs text-slate-500">Hitos de asesoría, capacitación, planes de aseguramiento y software SaaS.</p>
-          </div>
-        </div>
+      <ErpPageHeader
+        icon={FolderKanban}
+        title="Proyectos & Hitos"
+        guideKey="proyectos"
+        badge={<ProcessTooltip {...ERP_TOOLTIPS.candadoContraPago} />}
+        actions={canCreateHito ? (
+          <button onClick={() => setDrawerOpen(true)} className="h-9 px-3.5 rounded-lg bg-[#234c74] hover:bg-[#1b3c5d] text-white text-xs font-semibold flex items-center gap-1.5">
+            <Plus className="w-3.5 h-3.5" /> Nuevo Hito
+          </button>
+        ) : null}
+      />
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <ErpStatCard label="Hitos Registrados" value={hitosOs.length} icon={FolderKanban} tone="navy" />
+        <ErpStatCard label="Aprobados por Cliente" value={aprobados} icon={CheckCircle2} tone="emerald" />
+        <ErpStatCard label="Órdenes de Proyecto" value={osProyectos.length} icon={FolderKanban} tone="orange" />
       </div>
 
       {msg && (
-        <div className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 ${msg.type === 'ok' ? 'bg-emerald-500/10 text-emerald-600' : 'bg-rose-500/10 text-rose-600'}`}>
+        <div className={`px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 ${msg.type === 'ok' ? 'bg-emerald-500/10 text-emerald-600' : 'bg-rose-500/10 text-rose-600'}`}>
           {msg.type === 'ok' ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
           {msg.text}
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <form onSubmit={handleCreate} className="bg-white dark:bg-slate-900 border rounded-2xl p-4 space-y-2.5 h-fit">
-          <h2 className="text-sm font-extrabold">Nuevo Hito</h2>
-          <select value={form.osId} onChange={(e) => setForm({ ...form, osId: e.target.value })} className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent" required>
-            <option value="">Seleccionar OS sin ingreso...</option>
-            {osProyectos.map((o) => <option key={o.id} value={o.id}>{o.consecutivoOS} · {o.clienteNombre}</option>)}
-          </select>
-          <input value={form.titulo} onChange={(e) => setForm({ ...form, titulo: e.target.value })} placeholder="Nombre del hito" className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent" required />
-          <div className="grid grid-cols-2 gap-2">
-            <input type="number" min="1" max="100" value={form.porcentajeCobro} onChange={(e) => setForm({ ...form, porcentajeCobro: Number(e.target.value) })} placeholder="% cobro" className="px-3 py-2 text-xs rounded-xl border bg-transparent" />
-            <input type="number" min="0" value={form.montoHitoCOP} onChange={(e) => setForm({ ...form, montoHitoCOP: Number(e.target.value) })} placeholder="Monto COP" className="px-3 py-2 text-xs rounded-xl border bg-transparent" />
-          </div>
-          <input type="date" value={form.fechaCompromiso} onChange={(e) => setForm({ ...form, fechaCompromiso: e.target.value })} className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent" />
-          <button disabled={busy} className="w-full py-2 rounded-xl bg-[#234c74] text-white text-xs font-bold">Crear Hito</button>
-        </form>
-
-        <div className="lg:col-span-2 space-y-2">
-          {hitosOs.map((h) => (
-            <div key={h.id} className="bg-white dark:bg-slate-900 border rounded-2xl p-4 text-xs flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <span className="font-bold">{h.titulo}</span> · {h.porcentajeCobro}% · ${Number(h.montoHitoCOP || 0).toLocaleString('es-CO')} · Estado: <b>{h.estado}</b>
-              </div>
-              <div className="flex flex-wrap gap-2">
+      <ErpDataTable
+        rows={hitosOs}
+        emptyIcon={FolderKanban}
+        emptyTitle="Sin hitos configurados"
+        emptyDescription="Crea entregables parciales para proyectos de asesoría, capacitación o software."
+        emptyAction={canCreateHito ? <button onClick={() => setDrawerOpen(true)} className="btn-precision-secondary">+ Nuevo Hito</button> : null}
+        columns={[
+          { key: 'consecutivoOS', label: 'Orden', render: (h) => <span className="font-data font-semibold">{h.consecutivoOS || '—'}</span> },
+          { key: 'titulo', label: 'Hito / Entregable', render: (h) => <span className="font-semibold">{h.titulo}</span> },
+          { key: 'porcentajeCobro', label: '% Cobro', align: 'center', render: (h) => <span className="font-data">{h.porcentajeCobro}%</span> },
+          { key: 'montoHitoCOP', label: 'Monto', align: 'right', render: (h) => `$${Number(h.montoHitoCOP || 0).toLocaleString('es-CO')}` },
+          { key: 'fechaCompromiso', label: 'Compromiso', render: (h) => <span className="font-data">{h.fechaCompromiso || '—'}</span> },
+          { key: 'estado', label: 'Estado', render: (h) => <ErpStatusBadge status={h.estado} /> },
+          {
+            key: 'acciones',
+            label: '',
+            align: 'right',
+            render: (h) => (
+              <div className="flex justify-end items-center gap-1.5">
+                {h.evidenciaUrl && (
+                  <a href={h.evidenciaUrl} target="_blank" rel="noreferrer" className="text-[11px] font-semibold text-[#234c74] dark:text-[#f7931b] underline mr-1">
+                    Evidencia
+                  </a>
+                )}
                 {h.estado === 'pendiente' && (
-                  <label className="px-3 py-1 rounded-lg border font-bold cursor-pointer">
-                    Subir Evidencia (En Curso)
-                    <input type="file" onChange={(e) => handleProgress(h, 'en_curso', e.target.files?.[0])} className="hidden" />
+                  <label className="btn-precision-secondary h-7 px-2.5 text-[11px] cursor-pointer">
+                    <Upload className="w-3 h-3" /> Subir Evidencia
+                    <input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(e) => handleProgress(h, 'en_curso', e.target.files?.[0])} className="hidden" />
                   </label>
                 )}
-                {esDir && h.estado !== 'aprobado_cliente' && (
-                  <button onClick={() => handleProgress(h, 'aprobado_cliente', null)} disabled={busy} className="px-3 py-1 rounded-lg bg-emerald-600 text-white font-bold">
+                {esDir && ['pendiente', 'en_curso'].includes(h.estado) && (
+                  <button onClick={() => handleProgress(h, 'aprobado_cliente', null)} disabled={busy} className="px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-semibold">
                     Aprobar Cliente
                   </button>
                 )}
               </div>
-            </div>
-          ))}
-        </div>
-      </div>
+            ),
+          },
+        ]}
+      />
 
-      <ModuleProcessGuide guide={ERP_MODULE_GUIDES.proyectos} />
+      <ErpDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} title="Nuevo Hito de Proyecto">
+        <form onSubmit={handleCreate} className="space-y-3">
+          <ErpField label="Orden de Servicio" required>
+            <select value={form.osId} onChange={(e) => setForm({ ...form, osId: e.target.value })} className="input-precision w-full" required>
+              <option value="">Seleccionar orden...</option>
+              {osProyectos.map((o) => <option key={o.id} value={o.id}>{o.consecutivoOS} · {o.clienteNombre}</option>)}
+            </select>
+          </ErpField>
+          <ErpField label="Nombre del hito" required><input value={form.titulo} onChange={(e) => setForm({ ...form, titulo: e.target.value })} className="input-precision w-full" required /></ErpField>
+          <div className="grid grid-cols-2 gap-2">
+            <ErpField label="% Cobro"><input type="number" min="1" max="100" value={form.porcentajeCobro} onChange={(e) => setForm({ ...form, porcentajeCobro: Number(e.target.value) })} className="input-precision w-full font-data" /></ErpField>
+            <ErpField label="Monto (COP)"><input type="number" min="0" value={form.montoHitoCOP} onChange={(e) => setForm({ ...form, montoHitoCOP: Number(e.target.value) })} className="input-precision w-full font-data" /></ErpField>
+          </div>
+          <ErpField label="Fecha compromiso"><input type="date" value={form.fechaCompromiso} onChange={(e) => setForm({ ...form, fechaCompromiso: e.target.value })} className="input-precision w-full" /></ErpField>
+          <button disabled={busy} className="w-full h-9 rounded-lg bg-[#234c74] text-white text-xs font-semibold">Crear Hito</button>
+        </form>
+      </ErpDrawer>
     </div>
   );
 }

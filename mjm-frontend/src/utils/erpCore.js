@@ -352,7 +352,9 @@ export function calcularTotalesCotizacion(cot = {}, params = DEFAULT_ERP_PARAMET
     ? Math.max(0, Math.round(toSafeNumber(cot.hojaCosteo.costoTotalPresupuestadoCOP)))
     : Math.round(items.reduce((acc, it) => acc + Math.max(0, toSafeNumber(it?.cantidad)) * Math.max(0, toSafeNumber(it?.costoEstimadoCOP)), 0));
 
-  const plazoPagoDias = plazoDiasDesdeCondicion(cot.condicionesPago, cot.hojaCosteo?.plazoPagoDias ?? cot.plazoPagoDias ?? 0);
+  const plazoPagoDias = cot.condicionesPago
+    ? plazoDiasDesdeCondicion(cot.condicionesPago, cot.hojaCosteo?.plazoPagoDias ?? cot.plazoPagoDias ?? 0)
+    : Math.max(0, toSafeNumber(cot.hojaCosteo?.plazoPagoDias ?? cot.plazoPagoDias ?? 0));
   const tasaMensual = Math.max(0, toSafeNumber(cot.hojaCosteo?.tasaFinancieraMensualPct ?? params.tasaFinancieraMensualPct ?? 1.5));
   const tasaFinanciamientoPlazo = (plazoPagoDias / 30) * (tasaMensual / 100);
   const costoFinancieroPlazoCOP = Math.round(baseNetaCOP * tasaFinanciamientoPlazo);

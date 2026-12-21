@@ -31,6 +31,7 @@ export const useErpStore = create((set, get) => ({
   patronesMjm: [],
   gastosCampo: [],
   lotesSiigo: [],
+  ofertaEventos: [],
   loading: false,
   error: null,
   _unsubs: [],
@@ -64,6 +65,7 @@ export const useErpStore = create((set, get) => ({
       patronesMjm: [],
       gastosCampo: [],
       lotesSiigo: [],
+      ofertaEventos: [],
       loading: false,
     });
   },
@@ -73,9 +75,9 @@ export const useErpStore = create((set, get) => ({
     const unsubs = [];
     set({ loading: true, error: null });
 
-    const listenCol = (colName, stateKey, withOrder = true) => {
+    const listenCol = (colName, stateKey, orderField = 'updatedAt') => {
       const colRef = collection(db, 'tenants', MJM_TENANT_ID, colName);
-      const q = withOrder ? query(colRef, orderBy('updatedAt', 'desc')) : colRef;
+      const q = orderField ? query(colRef, orderBy(orderField, 'desc')) : colRef;
       const u = onSnapshot(
         q,
         (snap) => {
@@ -98,7 +100,7 @@ export const useErpStore = create((set, get) => ({
             set({ parametros: { ...DEFAULT_ERP_PARAMETROS, ...snap.data() } });
           }
         },
-        () => {}
+        (err) => console.warn('[erpStore] Error escuchando parametros:', err?.message || err)
       )
     );
 
@@ -107,21 +109,22 @@ export const useErpStore = create((set, get) => ({
     listenCol('erp_catalogo_servicios', 'catalogo');
     listenCol('erp_ordenes_servicio', 'ordenes');
     listenCol('erp_excepciones', 'excepciones');
-    listenCol('erp_proveedores', 'proveedores', false);
+    listenCol('erp_proveedores', 'proveedores', null);
     listenCol('erp_remisiones_logisticas', 'remisiones');
-    listenCol('erp_inventario_lab', 'inventarioLab', false);
-    listenCol('erp_equipos_os', 'equiposOs', false);
-    listenCol('erp_mantenimientos', 'mantenimientos', false);
-    listenCol('erp_temperatura_lab', 'temperaturaLab', false);
-    listenCol('erp_movimientos_inventario', 'movimientosInv');
-    listenCol('erp_hitos_os', 'hitosOs', false);
-    listenCol('inventario_metrologico', 'patronesMjm', false);
+    listenCol('erp_inventario_lab', 'inventarioLab', null);
+    listenCol('erp_equipos_os', 'equiposOs', null);
+    listenCol('erp_mantenimientos', 'mantenimientos', null);
+    listenCol('erp_temperatura_lab', 'temperaturaLab', null);
+    listenCol('erp_movimientos_inventario', 'movimientosInv', 'createdAt');
+    listenCol('erp_hitos_os', 'hitosOs', null);
+    listenCol('inventario_metrologico', 'patronesMjm', null);
 
     if (isSuperAdmin || ['mjm_gerente', 'mjm_admin', 'mjm_contadora'].includes(rol)) {
       listenCol('erp_cotizaciones', 'cotizaciones');
-      listenCol('erp_movimientos_caja', 'movimientosCaja', false);
+      listenCol('erp_movimientos_caja', 'movimientosCaja', null);
       listenCol('erp_gastos_campo', 'gastosCampo');
-      listenCol('erp_lotes_siigo', 'lotesSiigo');
+      listenCol('erp_lotes_siigo', 'lotesSiigo', 'createdAt');
+      listenCol('erp_oferta_eventos', 'ofertaEventos', 'createdAt');
     } else if (uid) {
       const qGastos = query(
         collection(db, 'tenants', MJM_TENANT_ID, 'erp_gastos_campo'),
@@ -131,7 +134,7 @@ export const useErpStore = create((set, get) => ({
         onSnapshot(
           qGastos,
           (snap) => set({ gastosCampo: snap.docs.map((d) => ({ id: d.id, ...d.data() })) }),
-          () => {}
+          (err) => console.warn('[erpStore] Error escuchando gastos:', err?.message || err)
         )
       );
     }
@@ -139,7 +142,7 @@ export const useErpStore = create((set, get) => ({
     set({ _unsubs: unsubs });
     const registerCleanup = useAuthStore.getState().registerCleanup;
     if (registerCleanup) {
-      registerCleanup(() => get().clearErpSubscriptions());
+      registerCleanup(get().clearErpSubscriptions);
     }
   },
 }));

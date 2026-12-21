@@ -7,19 +7,39 @@ service firebase.storage {
       return request.auth.token;
     }
 
+    function userDoc() {
+      return firestore.get(/databases/(default)/documents/usuarios/$(request.auth.uid)).data;
+    }
+
+    function userTenantIdS() {
+      return claims().keys().hasAny(['tenantId']) ? claims().tenantId : userDoc().tenantId;
+    }
+
+    function userRolS() {
+      return claims().keys().hasAny(['rol']) ? claims().rol : userDoc().rol;
+    }
+
+    function userActivoS() {
+      return claims().activo != false && (!userDoc().keys().hasAny(['activo']) || userDoc().activo != false);
+    }
+
+    function isSuperAdminS() {
+      return claims().isSuperAdmin == true || (userRolS() == 'superadmin' && userActivoS());
+    }
+
     function isMjmStaffS() {
       return request.auth != null
-        && claims().tenantId == 'mjm-interno'
-        && claims().activo != false
-        && claims().rol in ['mjm_gerente', 'mjm_admin', 'mjm_asistente', 'mjm_apoyo', 'mjm_contadora'];
+        && userTenantIdS() == 'mjm-interno'
+        && userActivoS()
+        && userRolS() in ['mjm_gerente', 'mjm_admin', 'mjm_asistente', 'mjm_apoyo', 'mjm_contadora'];
     }
 
     function isMandoS() {
       return request.auth != null && (
-        claims().isSuperAdmin == true
-        || (claims().tenantId == 'mjm-interno'
-            && claims().activo != false
-            && claims().rol in ['mjm_gerente', 'mjm_admin'])
+        isSuperAdminS()
+        || (userTenantIdS() == 'mjm-interno'
+            && userActivoS()
+            && userRolS() in ['mjm_gerente', 'mjm_admin'])
       );
     }
 
@@ -30,19 +50,19 @@ service firebase.storage {
 
     // ERP Interno MJM (mjm-interno/erp/{area}/{docId}/{file})
     match /tenants/mjm-interno/erp/{area}/{docId}/{file} {
-      allow read: if request.auth != null && (claims().isSuperAdmin == true || isMjmStaffS());
+      allow read: if request.auth != null && (isSuperAdminS() || isMjmStaffS());
       allow create: if request.auth != null
-        && (claims().isSuperAdmin == true || isMjmStaffS())
+        && (isSuperAdminS() || isMjmStaffS())
         && area in ['equipos', 'mantenimientos', 'firmas', 'certificados', 'gastos', 'evidencias', 'listado', 'logistica', 'aceptaciones']
         && okFile();
-      allow update, delete: if request.auth != null && claims().isSuperAdmin == true;
+      allow update, delete: if request.auth != null && isSuperAdminS();
     }
 
     // Patrones propios MJM en Fase 1 (tenants/mjm-interno/{instrumentos|actividades|certificates}/...)
     match /tenants/mjm-interno/{sub}/{allPaths=**} {
-      allow read: if request.auth != null && (claims().isSuperAdmin == true || isMjmStaffS());
+      allow read: if request.auth != null && (isSuperAdminS() || isMjmStaffS());
       allow write: if request.auth != null
-        && (claims().isSuperAdmin == true || isMandoS())
+        && (isSuperAdminS() || isMandoS())
         && sub in ['instrumentos', 'actividades', 'certificates']
         && okFile();
     }
@@ -53,22 +73,22 @@ service firebase.storage {
 
     function isExternalWriterS(tenantId) {
       return request.auth != null
-        && claims().tenantId == tenantId
-        && claims().activo != false
-        && claims().rol in ['cliente_admin', 'admin', 'cliente_planta', 'cliente_seccion'];
+        && userTenantIdS() == tenantId
+        && userActivoS()
+        && userRolS() in ['cliente_admin', 'admin', 'cliente_planta', 'cliente_seccion'];
     }
 
     // Aislamiento Multi-Tenant Estricto (ISO/IEC 27001 & SDD Contrato; cierra RED-04 en sandbox)
     match /tenants/{tenantId}/{allPaths=**} {
       allow read: if request.auth != null && tenantId != 'mjm-interno' && (
-        (claims().tenantId == tenantId && claims().activo != false) ||
-        claims().isSuperAdmin == true ||
+        (userTenantIdS() == tenantId && userActivoS()) ||
+        isSuperAdminS() ||
         (isMandoS() && isShadowTenantS(tenantId)) ||
         tenantId == 'sandboxdemo' ||
         tenantId == 'sandbox-guest-001'
       );
       allow write: if request.auth != null && tenantId != 'mjm-interno' && (
-        claims().isSuperAdmin == true ||
+        isSuperAdminS() ||
         (isMandoS() && isShadowTenantS(tenantId)) ||
         ((tenantId != 'sandboxdemo' && tenantId != 'sandbox-guest-001') && isExternalWriterS(tenantId))
       ) && okFile();
@@ -77,14 +97,14 @@ service firebase.storage {
     // Ruta de certificados por tenant (Compatibilidad trazabilidad INM + sync M5 -> Fase 1)
     match /certificates/{tenantId}/{allPaths=**} {
       allow read: if request.auth != null && (
-        (claims().tenantId == tenantId && claims().activo != false) ||
-        claims().isSuperAdmin == true ||
+        (userTenantIdS() == tenantId && userActivoS()) ||
+        isSuperAdminS() ||
         (isMandoS() && isShadowTenantS(tenantId)) ||
         tenantId == 'sandboxdemo' ||
         tenantId == 'sandbox-guest-001'
       );
       allow write: if request.auth != null && (
-        claims().isSuperAdmin == true ||
+        isSuperAdminS() ||
         (isMandoS() && isShadowTenantS(tenantId)) ||
         ((tenantId != 'sandboxdemo' && tenantId != 'sandbox-guest-001') && isExternalWriterS(tenantId))
       ) && okFile();

@@ -1,79 +1,142 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { BellRing, ShieldAlert, CheckCircle2, Clock } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuthStore } from '../../../store/authStore';
 import { useErpBootstrap } from '../../../hooks/useErpBootstrap';
-import ModuleProcessGuide from '../../../components/erp/ModuleProcessGuide';
-import ProcessTooltip from '../../../components/erp/ProcessTooltip';
-import { ERP_MODULE_GUIDES, ERP_TOOLTIPS } from '../../../utils/erpGuides';
+import {
+  ErpDataTable,
+  ErpDrawer,
+  ErpField,
+  ErpPageHeader,
+  ErpStatCard,
+  ErpStatusBadge,
+  ProcessTooltip,
+} from '../../../components/erp';
+import { ERP_TOOLTIPS } from '../../../utils/erpGuides';
 import { evaluarWatchdogOperativo } from '../../../utils/erpCore';
-import { saveErpParametros, transitionCotizacionRemote } from '../../../services/erpService';
+import { acceptCotizacionAndCreateOS, saveErpParametros, transitionCotizacionRemote } from '../../../services/erpService';
 
 export default function ErpBuzonGerencia() {
   const { user, isSuperAdmin, isSuplenteGerenteActivo } = useAuthStore();
-  const { parametros, ordenes, excepciones, cotizaciones, inventarioLab, proveedores, remisiones } = useErpBootstrap();
+  const {
+    parametros,
+    ordenes,
+    excepciones,
+    cotizaciones,
+    clientes,
+    inventarioLab,
+    movimientosInv,
+    movimientosCaja,
+    proveedores,
+    remisiones,
+    patronesMjm,
+  } = useErpBootstrap();
   const [busy, setBusy] = useState(false);
-  const [suplenteUid, setSuplenteUid] = useState(parametros?.gerenteSuplenteUid || '');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [suplenteUid, setSuplenteUid] = useState('');
   const [suplenciaHasta, setSuplenciaHasta] = useState('');
-  const [modoAusencia, setModoAusencia] = useState(Boolean(parametros?.modoAusenciaGerente));
+  const [modoAusencia, setModoAusencia] = useState(false);
   const [msg, setMsg] = useState(null);
+
+  useEffect(() => {
+    setSuplenteUid(parametros?.gerenteSuplenteUid || '');
+    setModoAusencia(Boolean(parametros?.modoAusenciaGerente));
+    if (Number.isFinite(parametros?.suplenciaHastaEpochMs) && parametros.suplenciaHastaEpochMs > 0) {
+      const d = new Date(parametros.suplenciaHastaEpochMs);
+      const pad = (n) => String(n).padStart(2, '0');
+      setSuplenciaHasta(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`);
+    } else {
+      setSuplenciaHasta('');
+    }
+  }, [parametros]);
 
   const esGerenteReal = isSuperAdmin || user?.rol === 'mjm_gerente';
 
   const alertas = useMemo(
     () =>
       evaluarWatchdogOperativo(
-        { ordenes, excepciones, inventarioLab, proveedores, remisiones },
+        {
+          ordenes,
+          excepciones,
+          inventario: inventarioLab,
+          movimientosInventario: movimientosInv,
+          movimientosCaja,
+          proveedores,
+          remisiones,
+          patrones: patronesMjm,
+          lotesSiigoError: false,
+        },
         parametros
       ),
-    [ordenes, excepciones, inventarioLab, proveedores, remisiones, parametros]
+    [ordenes, excepciones, inventarioLab, movimientosInv, movimientosCaja, proveedores, remisiones, patronesMjm, parametros]
   );
 
   const cotizacionesPendientes = useMemo(
-    () =>
-      (cotizaciones || []).filter(
-        (c) =>
-          c.estado === 'pendiente_aprobacion' ||
-          (c.estado === 'borrador' && ['amarillo_sacrificio', 'rojo_bloqueado'].includes(c.hojaCosteo?.semaforoMargen)) ||
-          (c.estado === 'enviada' && Boolean(c.aceptacionDocumentoUrl))
-      ),
-    [cotizaciones]
+    () => (cotizaciones || []).filter(
+      (c) =>
+        c.estado === 'pendiente_aprobacion' ||
+        (c.estado === 'borrador' && (
+          ['amarillo_sacrificio', 'rojo_bloqueado'].includes(c.hojaCosteo?.semaforoMargen) ||
+          Number(c.descuentoPct || 0) > Number(parametros?.umbralDescuentoSinGerenciaPct ?? 0)
+        )) ||
+        (c.estado === 'enviada' && Boolean(c.aceptacionDocumentoUrl))
+    ),
+    [cotizaciones, parametros]
   );
 
   const handleSaveAusencia = async (e) => {
     e.preventDefault();
     if (!esGerenteReal) return;
+    const hastaMs = suplenciaHasta ? Date.parse(suplenciaHasta) : null;
+    if (modoAusencia && (!suplenteUid.trim() || !Number.isFinite(hastaMs))) {
+      setMsg({ type: 'err', text: 'Para activar el modo ausencia debes indicar el UID suplente y la fecha límite.' });
+      return;
+    }
     setBusy(true);
     try {
-      const hastaMs = suplenciaHasta ? Date.parse(suplenciaHasta) : null;
       await saveErpParametros({
         modoAusenciaGerente: modoAusencia,
-        gerenteSuplenteUid: modoAusencia && suplenteUid.trim() ? suplenteUid.trim() : null,
-        suplenciaHastaEpochMs: modoAusencia && Number.isFinite(hastaMs) ? hastaMs : null,
+        gerenteSuplenteUid: modoAusencia ? suplenteUid.trim() : null,
+        suplenciaHastaEpochMs: modoAusencia ? hastaMs : null,
       });
-      setMsg('Configuración de ausencia y suplencia actualizada.');
+      setDrawerOpen(false);
+      setMsg({ type: 'ok', text: 'Suplencia y ausencia actualizadas.' });
     } catch (err) {
-      setMsg(err.message);
+      setMsg({ type: 'err', text: err.message });
     } finally {
       setBusy(false);
     }
   };
 
-  const handleAprobarYEnviar = async (cot) => {
+  const handleAccionCotizacion = async (cot) => {
     setBusy(true);
     try {
-      await transitionCotizacionRemote({
-        cotizacion: cot,
-        destino: 'enviada',
-        rol: user.rol,
-        uid: user.id,
-        isSuperAdmin,
-        isSuplenteGerenteActivo,
-        params: parametros,
-      });
-      setMsg(`Cotización ${cot.consecutivo} aprobada y marcada como enviada.`);
+      if (cot.estado === 'enviada' && cot.aceptacionDocumentoUrl) {
+        const cli = (clientes || []).find((c) => c.id === cot.clienteId);
+        const res = await acceptCotizacionAndCreateOS({
+          cotizacion: cot,
+          cliente: cli,
+          uid: user.id,
+          rol: user.rol,
+          isSuperAdmin,
+          isSuplenteGerenteActivo,
+          params: parametros,
+        });
+        setMsg({ type: 'ok', text: `Cotización ${cot.consecutivo} aceptada y creada ${res.consecutivoOS}.` });
+      } else {
+        await transitionCotizacionRemote({
+          cotizacion: cot,
+          destino: 'enviada',
+          rol: user.rol,
+          uid: user.id,
+          isSuperAdmin,
+          isSuplenteGerenteActivo,
+          params: parametros,
+        });
+        setMsg({ type: 'ok', text: `Cotización ${cot.consecutivo} aprobada y enviada.` });
+      }
     } catch (err) {
-      setMsg(err.message);
+      setMsg({ type: 'err', text: err.message });
     } finally {
       setBusy(false);
     }
@@ -81,77 +144,123 @@ export default function ErpBuzonGerencia() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#234c74]/10 text-[#234c74] dark:text-[#f7931b] flex items-center justify-center">
-            <BellRing className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-extrabold text-slate-900 dark:text-white">M0 · Buzón Único de Gerencia</h1>
-              <ProcessTooltip {...ERP_TOOLTIPS.patronPropioVigente} />
-            </div>
-            <p className="text-xs text-slate-500">Alertas determinísticas del Watchdog, aprobaciones de margen y control de suplencia.</p>
-          </div>
-        </div>
-        <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#f7931b]/15 text-[#f7931b]">
-          {alertas.length} alertas activas
-        </span>
+      <ErpPageHeader
+        icon={BellRing}
+        title="Buzón & Aprobaciones"
+        guideKey="gerencia"
+        badge={<ProcessTooltip {...ERP_TOOLTIPS.margenEstimado} />}
+        actions={esGerenteReal ? (
+          <button onClick={() => setDrawerOpen(true)} className="btn-precision-secondary">
+            <Clock className="w-3.5 h-3.5" /> Modo Ausencia ({modoAusencia ? 'Activo' : 'Inactivo'})
+          </button>
+        ) : null}
+      />
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <ErpStatCard label="Alertas Activas" value={alertas.length} icon={ShieldAlert} tone={alertas.length > 0 ? 'rose' : 'emerald'} />
+        <ErpStatCard label="Cotizaciones por Aprobar" value={cotizacionesPendientes.length} icon={CheckCircle2} tone="orange" />
+        <ErpStatCard label="Suplencia" value={modoAusencia ? 'Activa' : 'Normal'} icon={Clock} tone="navy" />
       </div>
 
-      {msg && <div className="px-4 py-2.5 rounded-xl bg-[#234c74]/10 text-[#234c74] dark:text-[#f7931b] text-xs font-bold">{msg}</div>}
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="lg:col-span-2 space-y-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-2.5">
-            <h2 className="text-sm font-extrabold flex items-center gap-2"><ShieldAlert className="w-4 h-4 text-[#f7931b]" /> Alertas del Watchdog</h2>
-            {alertas.map((a, idx) => (
-              <div key={`${a.codigo}-${idx}`} className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
-                <div>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold mr-2 ${a.severidad === 'alta' ? 'bg-rose-500/10 text-rose-600' : 'bg-amber-500/10 text-amber-600'}`}>
-                    {a.severidad.toUpperCase()}
-                  </span>
-                  <span className="font-bold">{a.codigo}:</span> {a.mensaje}
-                </div>
-                <Link to="/dashboard/erp/ordenes" className="text-[#234c74] dark:text-[#f7931b] font-bold shrink-0">Ver</Link>
-              </div>
-            ))}
-            {alertas.length === 0 && <p className="text-xs text-slate-500">Sin alertas operativas activas.</p>}
-          </div>
-
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-2.5">
-            <h2 className="text-sm font-extrabold flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-emerald-600" /> Cotizaciones Pendientes de Aprobación</h2>
-            {cotizacionesPendientes.map((c) => (
-              <div key={c.id} className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div>
-                  <span className="font-bold">{c.consecutivo} (v{c.versionActual})</span> · {c.clienteNombre} · Total: ${Number(c.totalCOP || 0).toLocaleString('es-CO')} · Semáforo: <span className="font-bold">{c.hojaCosteo?.semaforoMargen || 'sin costeo'}</span>
-                </div>
-                <button onClick={() => handleAprobarYEnviar(c)} disabled={busy} className="px-3 py-1 rounded-lg bg-[#234c74] text-white font-bold">
-                  Aprobar y Enviar
-                </button>
-              </div>
-            ))}
-            {cotizacionesPendientes.length === 0 && <p className="text-xs text-slate-500">Sin cotizaciones pendientes.</p>}
-          </div>
+      {msg && (
+        <div className={`px-4 py-2.5 rounded-lg text-xs font-semibold ${msg.type === 'ok' ? 'bg-emerald-500/10 text-emerald-600' : 'bg-rose-500/10 text-rose-600'}`}>
+          {msg.text}
         </div>
+      )}
 
-        <form onSubmit={handleSaveAusencia} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3 h-fit">
-          <h2 className="text-sm font-extrabold flex items-center gap-2"><Clock className="w-4 h-4 text-[#234c74]" /> Modo Ausencia & Suplencia</h2>
+      <div className="space-y-2.5">
+        <h2 className="font-space text-sm font-bold">Alertas Operativas</h2>
+        <ErpDataTable
+          rows={alertas.map((a, idx) => ({ ...a, id: `${a.codigo}-${idx}` }))}
+          emptyIcon={ShieldAlert}
+          emptyTitle="Sin alertas activas"
+          emptyDescription="Toda la operación está dentro de los umbrales normales."
+          columns={[
+            {
+              key: 'severidad',
+              label: 'Prioridad',
+              render: (a) => (
+                <ErpStatusBadge
+                  status={a.severidad === 'alta' ? 'vencido' : a.severidad === 'baja' ? 'ok' : 'pendiente'}
+                  labelOverride={a.severidad === 'alta' ? 'Alta' : a.severidad === 'baja' ? 'Baja' : 'Media'}
+                />
+              ),
+            },
+            { key: 'codigo', label: 'Código', render: (a) => <span className="font-data font-bold">{a.codigo}</span> },
+            { key: 'mensaje', label: 'Detalle' },
+            {
+              key: 'acciones',
+              label: '',
+              align: 'right',
+              render: (a) => {
+                const cod = String(a.codigo || '');
+                const to = cod.includes('STOCK') || cod.includes('DEMO') || cod.includes('PATRON')
+                  ? '/dashboard/erp/laboratorio'
+                  : cod.includes('CARTERA') || cod.includes('SIIGO')
+                  ? '/dashboard/erp/tesoreria'
+                  : '/dashboard/erp/ordenes';
+                return <Link to={to} className="text-[#234c74] dark:text-[#f7931b] font-semibold">Abrir módulo</Link>;
+              },
+            },
+          ]}
+        />
+      </div>
+
+      <div className="space-y-2.5">
+        <h2 className="font-space text-sm font-bold">Cotizaciones Pendientes de Aprobación</h2>
+        <ErpDataTable
+          rows={cotizacionesPendientes}
+          emptyIcon={CheckCircle2}
+          emptyTitle="Bandeja al día"
+          emptyDescription="No hay cotizaciones esperando aprobación de gerencia."
+          columns={[
+            { key: 'consecutivo', label: 'Oferta', render: (c) => <span className="font-data font-bold">{c.consecutivo} v{c.versionActual}</span> },
+            {
+              key: 'clienteNombre',
+              label: 'Cliente',
+              render: (c) => (
+                <div>
+                  <span className="font-semibold">{c.clienteNombre}</span>
+                  <div className="text-[11px] text-slate-500 font-data">
+                    Margen {c.margenEstimadoPct ?? 0}% · Desc {c.descuentoPct ?? 0}%
+                    {c.aceptacionDocumentoUrl && (
+                      <> · <a href={c.aceptacionDocumentoUrl} target="_blank" rel="noreferrer" className="underline text-[#234c74] dark:text-[#f7931b]">Ver OC</a></>
+                    )}
+                  </div>
+                </div>
+              ),
+            },
+            { key: 'estado', label: 'Estado', render: (c) => <ErpStatusBadge status={c.estado} /> },
+            { key: 'totalCOP', label: 'Total', align: 'right', render: (c) => `$${Number(c.totalCOP || 0).toLocaleString('es-CO')}` },
+            {
+              key: 'acciones',
+              label: '',
+              align: 'right',
+              render: (c) => (
+                <button onClick={() => handleAccionCotizacion(c)} disabled={busy} className="px-3 py-1 rounded-md bg-[#234c74] text-white text-[11px] font-semibold">
+                  {c.estado === 'enviada' ? 'Aceptar y Crear OS' : 'Aprobar y Enviar'}
+                </button>
+              ),
+            },
+          ]}
+        />
+      </div>
+
+      <ErpDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} title="Modo Ausencia & Suplencia">
+        <form onSubmit={handleSaveAusencia} className="space-y-3">
           <label className="flex items-center gap-2 text-xs">
-            <input type="checkbox" checked={modoAusencia} onChange={(e) => setModoAusencia(e.target.checked)} disabled={!esGerenteReal} />
+            <input type="checkbox" checked={modoAusencia} onChange={(e) => setModoAusencia(e.target.checked)} />
             Activar Modo Ausencia de Gerencia
           </label>
-          <input value={suplenteUid} onChange={(e) => setSuplenteUid(e.target.value)} placeholder="UID del mjm_admin suplente" disabled={!esGerenteReal} className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" />
-          <input type="datetime-local" value={suplenciaHasta} onChange={(e) => setSuplenciaHasta(e.target.value)} disabled={!esGerenteReal} className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" />
-          {esGerenteReal ? (
-            <button disabled={busy} className="w-full py-2 rounded-xl bg-[#234c74] text-white text-xs font-bold">Guardar Suplencia</button>
-          ) : (
-            <p className="text-[11px] text-slate-400">Solo Gerencia o SuperAdmin puede designar suplencia.</p>
-          )}
+          <ErpField label="UID del Administrador Suplente">
+            <input value={suplenteUid} onChange={(e) => setSuplenteUid(e.target.value)} className="input-precision w-full font-data" />
+          </ErpField>
+          <ErpField label="Suplencia válida hasta">
+            <input type="datetime-local" value={suplenciaHasta} onChange={(e) => setSuplenciaHasta(e.target.value)} className="input-precision w-full" />
+          </ErpField>
+          <button disabled={busy} className="w-full h-9 rounded-lg bg-[#234c74] text-white text-xs font-semibold">Guardar Configuración</button>
         </form>
-      </div>
-
-      <ModuleProcessGuide guide={ERP_MODULE_GUIDES.gerencia} />
+      </ErpDrawer>
     </div>
   );
 }

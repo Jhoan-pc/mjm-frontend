@@ -21,14 +21,20 @@ import {
   Building,
   Kanban,
   Barcode,
-  BarChart3
+  BarChart3,
+  Inbox,
+  Briefcase,
+  Microscope,
+  Landmark,
+  CalendarClock
 } from 'lucide-react';
 import { useNavigate, useLocation, Link, Outlet } from 'react-router-dom';
 import mjmLogo from '../assets/mjm-logo-main.jpg';
 import { BUILD_INFO } from '../config/version';
 import { ROLES_INTERNOS_MJM, MJM_INTERNAL_TENANT_ID } from '../utils/erpCore';
-import { getBreadcrumbLabel, getErpNavItems, getRoleBadgeInfo } from '../utils/erpNav';
+import { getBreadcrumbLabel, getErpWorkspaceGroups, getRoleBadgeInfo } from '../utils/erpNav';
 import ShadowTenantSwitcher from '../components/erp/ShadowTenantSwitcher';
+import ErpWorkspaceTabs from '../components/erp/ErpWorkspaceTabs';
 
 export default function DashboardLayout() {
   const {
@@ -83,7 +89,7 @@ export default function DashboardLayout() {
     ))
   );
 
-  // 🌙 Sincronizar Modo Oscuro, Colores y Datos en Tiempo Real
+  // 🌙 Sincronizar Modo Oscuro y Colores Institucionales
   React.useEffect(() => {
     const root = document.documentElement;
     if (isDarkMode) {
@@ -91,8 +97,16 @@ export default function DashboardLayout() {
     } else {
       root.classList.remove('dark');
     }
+    if (tenant?.color_institucional_principal) {
+      root.style.setProperty('--primary', tenant.color_institucional_principal);
+    }
+    if (tenant?.color_institucional_secundario) {
+      root.style.setProperty('--secondary', tenant.color_institucional_secundario);
+    }
+  }, [isDarkMode, tenant?.color_institucional_principal, tenant?.color_institucional_secundario]);
 
-    // Sincronizar datos frescos del tenant activo desde Firestore
+  // 🔄 Sincronizar datos frescos del tenant activo solo cuando cambia tenant.id
+  React.useEffect(() => {
     const syncTenant = async () => {
       if (tenant?.id) {
         const { getDoc, doc } = await import('firebase/firestore');
@@ -100,23 +114,15 @@ export default function DashboardLayout() {
         try {
           const tDoc = await getDoc(doc(db, 'tenants', tenant.id));
           if (tDoc.exists()) {
-             useAuthStore.setState({ tenant: { id: tDoc.id, ...tDoc.data() } });
+            useAuthStore.setState({ tenant: { id: tDoc.id, ...tDoc.data() } });
           }
         } catch (err) {
           console.warn('Aviso al sincronizar tenant activo:', err?.message || err);
         }
       }
     };
-
     syncTenant();
-
-    if (tenant?.color_institucional_principal) {
-      root.style.setProperty('--primary', tenant.color_institucional_principal);
-    }
-    if (tenant?.color_institucional_secundario) {
-      root.style.setProperty('--secondary', tenant.color_institucional_secundario);
-    }
-  }, [isDarkMode, tenant?.id]);
+  }, [tenant?.id]);
 
   useEffect(() => {
     if (tenant?.id) {
@@ -147,6 +153,16 @@ export default function DashboardLayout() {
     return location.pathname.startsWith(path);
   };
 
+  const erpRoleBadge = getRoleBadgeInfo(user?.rol);
+  const canSeeErpNav =
+    (tenant?.features?.erp_mjm === true ||
+      (user?.tenantId === MJM_INTERNAL_TENANT_ID && tenant?.estadoSuscripcion === 'gestion_interna_mjm')) &&
+    (isSuperAdmin || ROLES_INTERNOS_MJM.includes(user?.rol));
+  const erpWorkspaces = useMemo(
+    () => (canSeeErpNav ? getErpWorkspaceGroups({ rol: user?.rol, isSuperAdmin, isSuplenteGerenteActivo }) : []),
+    [canSeeErpNav, user?.rol, isSuperAdmin, isSuplenteGerenteActivo]
+  );
+
   if (!tenant) return (
     <div className="min-h-screen bg-[var(--background)] flex items-center justify-center">
       <div className="flex flex-col items-center gap-4">
@@ -156,22 +172,22 @@ export default function DashboardLayout() {
     </div>
   );
 
-  const erpRoleBadge = getRoleBadgeInfo(user?.rol);
-  const canSeeErpNav =
-    tenant?.features?.erp_mjm === true &&
-    (isSuperAdmin || ROLES_INTERNOS_MJM.includes(user?.rol));
-  const erpNavItems = useMemo(
-    () => (canSeeErpNav ? getErpNavItems({ rol: user?.rol, isSuperAdmin, isSuplenteGerenteActivo }) : []),
-    [canSeeErpNav, user?.rol, isSuperAdmin, isSuplenteGerenteActivo]
-  );
+  const WORKSPACE_ICONS = {
+    Inbox: <Inbox size={18} />,
+    Briefcase: <Briefcase size={18} />,
+    Microscope: <Microscope size={18} />,
+    Landmark: <Landmark size={18} />,
+    CalendarClock: <CalendarClock size={18} />,
+  };
 
   const navSections = [
-    ...(erpNavItems.length > 0 ? [{
-      title: 'ERP MJM',
-      items: erpNavItems.map((it) => ({
-        name: it.label,
-        path: it.path,
-        icon: <ShieldCheck size={19} />,
+    ...(erpWorkspaces.length > 0 ? [{
+      title: 'Gestión MJM',
+      items: erpWorkspaces.map((ws) => ({
+        name: ws.label,
+        path: ws.defaultPath,
+        matchPaths: ws.tabs.map((t) => t.path),
+        icon: WORKSPACE_ICONS[ws.iconName] || <ShieldCheck size={18} />,
       })),
     }] : []),
     {
@@ -259,7 +275,9 @@ export default function DashboardLayout() {
                   {section.items.map((item) => {
                     const isIALab = item.path === '/dashboard/ia-lab';
                     const isDemoTarget = isDemo && isIALab;
-                    const active = isActive(item.path);
+                    const active = item.matchPaths
+                      ? item.matchPaths.some((p) => location.pathname === p || location.pathname.startsWith(`${p}/`))
+                      : isActive(item.path);
 
                     return (
                       <Link
@@ -305,9 +323,8 @@ export default function DashboardLayout() {
                 <p className="text-[9px] text-white/40 font-mono tracking-wider font-semibold">
                   Powered by <span className="text-white/75 font-bold">Delta CoreTech</span>
                 </p>
-                <div className="flex items-center gap-1.5 text-[8.5px] text-[#f7931b]/90 font-mono tracking-wider mt-1 bg-white/5 px-2 py-0.5 rounded border border-white/5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 animate-pulse" />
-                  <span>Pub: {BUILD_INFO.publishDate}</span>
+                <div className="flex items-center gap-1.5 text-[8.5px] text-white/30 font-mono tracking-wider mt-1">
+                  <span>v{BUILD_INFO.publishDate}</span>
                 </div>
               </div>
             </div>
@@ -327,7 +344,7 @@ export default function DashboardLayout() {
           <div className="p-4 mb-1 border-b border-white/10">
             {/* BRANDING DEL TENANT */}
             <div className="flex items-center gap-3">
-               <div className="w-8 h-8 bg-white rounded-lg flex items-center justify-center overflow-hidden border border-white/10 shadow-xs shrink-0">
+               <div className="w-8 h-8 bg-white rounded-lg flex items-center justify-center overflow-hidden border border-white/10 shadow-sm shrink-0">
                   <img 
                     src={tenant?.logo_url || mjmLogo} 
                     alt="Logo" 
@@ -355,7 +372,9 @@ export default function DashboardLayout() {
                 {section.items.map((item) => {
                   const isIALab = item.path === '/dashboard/ia-lab';
                   const isDemoTarget = isDemo && isIALab;
-                  const active = isActive(item.path);
+                  const active = item.matchPaths
+                    ? item.matchPaths.some((p) => location.pathname === p || location.pathname.startsWith(`${p}/`))
+                    : isActive(item.path);
 
                   return (
                     <Link
@@ -363,7 +382,7 @@ export default function DashboardLayout() {
                       to={item.path}
                       className={`flex items-center gap-2.5 px-3 py-1.5 rounded-lg transition-all duration-150 group text-[11.5px] ${
                         active
-                          ? 'bg-white/10 text-white font-semibold border-l-2 border-[#f7931b] shadow-xs'
+                          ? 'bg-white/10 text-white font-semibold border-l-2 border-[#f7931b] shadow-sm'
                           : isDemoTarget
                             ? 'border border-[#f7931b]/60 bg-[#f7931b]/15 text-white font-semibold shadow-[0_0_12px_rgba(247,147,27,0.2)]'
                             : 'text-slate-300 hover:bg-white/5 hover:text-white font-medium'
@@ -374,7 +393,7 @@ export default function DashboardLayout() {
                       </span>
                       <span className="tracking-tight truncate">{item.name}</span>
                       {isDemoTarget ? (
-                        <span className="ml-auto px-1.5 py-0.5 rounded bg-[#f7931b] text-zinc-950 text-[8px] font-black tracking-wider uppercase flex items-center gap-1 shadow-xs animate-pulse">
+                        <span className="ml-auto px-1.5 py-0.5 rounded bg-[#f7931b] text-zinc-950 text-[8px] font-black tracking-wider uppercase flex items-center gap-1 shadow-sm animate-pulse">
                           <Sparkles size={8} /> PROBAR
                         </span>
                       ) : active ? (
@@ -419,7 +438,7 @@ export default function DashboardLayout() {
               {/* BOTÓN HAMBURGUESA PARA ESCOGER SI VER O NO EL SIDEBAR */}
               <button 
                 onClick={toggleSidebar}
-                className="p-1.5 text-[var(--text-main)] hover:bg-[var(--surface-alt)] hover:text-[#f7931b] rounded-lg transition-all border border-[var(--outline-color)]/60 hover:border-[var(--outline-color)] shadow-xs flex items-center justify-center group cursor-pointer shrink-0"
+                className="p-1.5 text-[var(--text-main)] hover:bg-[var(--surface-alt)] hover:text-[#f7931b] rounded-lg transition-all border border-[var(--outline-color)]/60 hover:border-[var(--outline-color)] shadow-sm flex items-center justify-center group cursor-pointer shrink-0"
                 title={isDesktopSidebarOpen ? "Ocultar menú lateral" : "Mostrar menú lateral"}
                 aria-label="Alternar menú lateral"
               >
@@ -438,13 +457,13 @@ export default function DashboardLayout() {
 
               {/* TENANT SWITCHER (EXCLUSIVO SUPERADMIN) */}
               {isSuperAdmin && allTenants && allTenants.length > 0 && (
-                <div className="flex items-center gap-1.5 bg-[var(--background)] px-2.5 py-1 rounded-lg border border-[var(--outline-color)] shadow-xs">
+                <div className="flex items-center gap-1.5 bg-[var(--background)] px-2.5 py-1 rounded-lg border border-[var(--outline-color)] shadow-sm">
                   <Building size={12} className="text-[#f7931b] shrink-0" />
                   <span className="text-[9px] font-mono font-bold uppercase text-[var(--text-muted)] hidden xl:inline">Empresa:</span>
                   <select
                     value={tenant?.id || ''}
                     onChange={(e) => switchTenant(e.target.value)}
-                    className="bg-transparent text-[11px] font-bold text-[var(--text-main)] outline-none cursor-pointer pr-1 max-w-[120px] sm:max-w-[170px] truncate"
+                    className="bg-[var(--background)] text-[11px] font-bold text-[var(--text-main)] outline-none cursor-pointer pr-1 max-w-[120px] sm:max-w-[170px] truncate"
                   >
                     {allTenants.map((t) => (
                       <option key={t.id} value={t.id} className="bg-white dark:bg-[#070C18] text-slate-900 dark:text-white">
@@ -466,31 +485,31 @@ export default function DashboardLayout() {
               {/* BADGE DE ROL / MODO */}
               <div className="hidden sm:flex shrink-0">
                 {isDemo ? (
-                  <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-orange-500/10 text-[#f7931b] border border-[#f7931b]/30 flex items-center gap-1 shadow-xs animate-pulse">
+                  <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-orange-500/10 text-[#f7931b] border border-[#f7931b]/30 flex items-center gap-1 shadow-sm animate-pulse">
                     <Sparkles size={9} /> Demo Sandbox
                   </span>
                 ) : isSuperAdmin ? (
-                  <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/30 flex items-center gap-1 shadow-xs">
+                  <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/30 flex items-center gap-1 shadow-sm">
                     <ShieldCheck size={9} /> SuperAdmin MJM
                   </span>
                 ) : user?.rol === 'comandante_bi' ? (
-                  <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/30 flex items-center gap-1 shadow-xs">
+                  <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/30 flex items-center gap-1 shadow-sm">
                     <ShieldCheck size={9} /> Comandante BI
                   </span>
                 ) : user?.rol === 'operador_panol' ? (
-                  <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1 shadow-xs">
+                  <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1 shadow-sm">
                     <Package size={9} /> Operador Pañol
                   </span>
                 ) : user?.rol === 'operador' ? (
-                  <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30 flex items-center gap-1 shadow-xs">
+                  <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/30 flex items-center gap-1 shadow-sm">
                     <ShieldCheck size={9} /> Operador Planta
                   </span>
                 ) : erpRoleBadge ? (
-                  <span className={`px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider border flex items-center gap-1 shadow-xs ${erpRoleBadge.cls}`}>
+                  <span className={`px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider border flex items-center gap-1 shadow-sm ${erpRoleBadge.cls}`}>
                     <ShieldCheck size={9} /> {erpRoleBadge.label}{isSuplenteGerenteActivo ? ' · Suplente' : ''}
                   </span>
                 ) : (
-                  <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-emerald-500/10 text-emerald-600 border border-emerald-500/30 flex items-center gap-1 shadow-xs">
+                  <span className="px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider bg-emerald-500/10 text-emerald-600 border border-emerald-500/30 flex items-center gap-1 shadow-sm">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Cliente Corporativo
                   </span>
                 )}
@@ -627,7 +646,7 @@ export default function DashboardLayout() {
                        {tenant?.nombre_empresa || 'DeltaSandbox'}
                     </p>
                  </div>
-                 <div className="w-7 h-7 rounded-lg bg-mjm-navy text-white dark:bg-[#f7931b] dark:text-slate-950 flex items-center justify-center font-space font-bold text-[10px] shadow-xs transition-shadow shrink-0">
+                 <div className="w-7 h-7 rounded-lg bg-mjm-navy text-white dark:bg-[#f7931b] dark:text-slate-950 flex items-center justify-center font-space font-bold text-[10px] shadow-sm transition-shadow shrink-0">
                     {user?.nombre ? user.nombre.substring(0, 2).toUpperCase() : 'MJ'}
                  </div>
               </div>
@@ -636,7 +655,7 @@ export default function DashboardLayout() {
 
         {/* Banner de Modo Demostración Interactivo */}
         {isDemo && (
-          <div className="bg-gradient-to-r from-mjm-navy via-[#1e3e5f] to-mjm-navy text-white px-4 py-1.5 flex flex-col sm:flex-row items-center justify-between gap-2 border-b border-[#f7931b]/30 shadow-xs text-xs shrink-0">
+          <div className="bg-gradient-to-r from-mjm-navy via-[#1e3e5f] to-mjm-navy text-white px-4 py-1.5 flex flex-col sm:flex-row items-center justify-between gap-2 border-b border-[#f7931b]/30 shadow-sm text-xs shrink-0">
              <div className="flex items-center gap-2">
                 <span className="flex h-1.5 w-1.5 relative">
                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#f7931b] opacity-75"></span>
@@ -647,7 +666,7 @@ export default function DashboardLayout() {
              </div>
              <Link 
                to="/dashboard/ia-lab" 
-               className="flex items-center gap-1.5 px-2.5 py-1 bg-[#f7931b] hover:bg-orange-500 text-zinc-950 font-bold text-[9px] uppercase tracking-wider rounded-md shadow-xs transition-all cursor-pointer shrink-0 font-space"
+               className="flex items-center gap-1.5 px-2.5 py-1 bg-[#f7931b] hover:bg-orange-500 text-zinc-950 font-bold text-[9px] uppercase tracking-wider rounded-md shadow-sm transition-all cursor-pointer shrink-0 font-space"
              >
                 <Sparkles size={11} />
                 <span>Ir a Confirmación Metrológica</span>
@@ -657,7 +676,14 @@ export default function DashboardLayout() {
 
         {/* CONTENIDO SCROLLABLE DE ALTA DENSIDAD */}
         <main className="flex-1 overflow-y-auto bg-[var(--background)] px-3.5 sm:px-5 lg:px-6 pb-20 lg:pb-6 pt-0 transition-colors duration-300">
-           <Outlet />
+          {location.pathname.startsWith('/dashboard/erp') ? (
+            <div className="pt-5 sm:pt-6 max-w-[1440px] mx-auto space-y-5">
+              <ErpWorkspaceTabs />
+              <Outlet />
+            </div>
+          ) : (
+            <Outlet />
+          )}
         </main>
       </div>
     </div>

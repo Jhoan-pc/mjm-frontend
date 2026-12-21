@@ -187,7 +187,7 @@ export default function DashboardKPIs() {
           id: inst.id,
           codigo: inst.codigo || inst.codigoMJM || 'S/N',
           nombre: inst.nombre || 'Instrumento sin nombre',
-          ubicacion: inst.ubicacion || inst.proceso || 'Planta Dorada',
+          ubicacion: inst.ubicacion || inst.proceso || 'Ubicación pendiente',
           alerta: desc,
           tipo: type,
           fechaVencimiento: inst.fecha_vencimiento || 'Pendiente'
@@ -532,12 +532,12 @@ export default function DashboardKPIs() {
                </p>
                <div className="flex gap-3">
                   <div className="bg-white/5 border border-white/10 px-3.5 py-2 rounded-lg">
-                     <p className="font-mono text-[8px] text-slate-400 uppercase tracking-wider mb-0.5">Ahorro Administrativo</p>
-                     <p className="font-mono font-bold text-base text-white">94.2%</p>
+                     <p className="font-mono text-[8px] text-slate-400 uppercase tracking-wider mb-0.5">Instrumentos Activos</p>
+                     <p className="font-mono font-bold text-base text-white">{metrologyMetrics.total}</p>
                   </div>
                   <div className="bg-white/5 border border-white/10 px-3.5 py-2 rounded-lg">
-                     <p className="font-mono text-[8px] text-slate-400 uppercase tracking-wider mb-0.5">Tolerancia Promedio</p>
-                     <p className="font-mono font-bold text-base text-white">0.25 EMP</p>
+                     <p className="font-mono text-[8px] text-slate-400 uppercase tracking-wider mb-0.5">Alertas Vigentes</p>
+                     <p className="font-mono font-bold text-base text-white">{(metrologyMetrics.overdueCount || 0) + (metrologyMetrics.upcomingCount || 0)}</p>
                   </div>
                </div>
             </div>

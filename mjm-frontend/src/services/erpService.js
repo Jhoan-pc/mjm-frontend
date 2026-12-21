@@ -277,14 +277,15 @@ export async function applyAnnualIpcToPadre(padre, hijos, ipcPct) {
 // M2 · Cotizaciones Versionadas & Aceptación Atómica → OS
 // ---------------------------------------------------------------------------
 
-export async function createCotizacionBorrador({ payload, uid }) {
+export async function createCotizacionBorrador({ payload, uid, params = null }) {
   const nowIso = new Date().toISOString();
   const totales = calcularTotalesCotizacion({
     items: payload.items || [],
     descuentoPct: payload.descuentoPct || 0,
     ivaPct: payload.ivaPct ?? 19,
+    condicionesPago: payload.condicionesPago || 'contado',
     hojaCosteo: payload.hojaCosteo || null,
-  });
+  }, params || undefined);
 
   const cotRef = doc(erpCol('erp_cotizaciones'));
   let consecutivo = '';
@@ -308,7 +309,7 @@ export async function createCotizacionBorrador({ payload, uid }) {
       ivaPct: Number(payload.ivaPct) === 0 ? 0 : 19,
       ivaCOP: totales.ivaCOP,
       totalCOP: totales.totalCOP,
-      costoEstimadoCOP: totales.costoEstimadoCOP,
+      costoEstimadoCOP: totales.costoTotalCOP ?? 0,
       margenEstimadoPct: totales.margenEstimadoPct,
       hojaCosteo: payload.hojaCosteo || null,
       validezDias: Math.max(1, Number(payload.validezDias) || 15),
@@ -333,7 +334,7 @@ export async function createCotizacionBorrador({ payload, uid }) {
         valorEstimadoCOP: totales.totalCOP,
         updatedAt: nowIso,
       };
-      if (opSnap.exists() && opSnap.data()?.estado === 'calificada') {
+      if (opSnap.exists() && ['captada', 'calificada'].includes(opSnap.data()?.estado)) {
         opPatch.estado = 'cotizada';
       }
       tx.update(opRef, opPatch);
@@ -343,33 +344,43 @@ export async function createCotizacionBorrador({ payload, uid }) {
   return { id: cotRef.id, consecutivo };
 }
 
-export async function updateCotizacionDraft(cotId, payload) {
+export async function updateCotizacionDraft(cotId, payload, params = null) {
   const nowIso = new Date().toISOString();
   const totales = calcularTotalesCotizacion({
     items: payload.items || [],
     descuentoPct: payload.descuentoPct || 0,
     ivaPct: payload.ivaPct ?? 19,
-    hojaCosteo: payload.hojaCosteo || null,
-  });
-
-  await updateDoc(erpDoc('erp_cotizaciones', cotId), {
-    lineaPrincipal: payload.lineaPrincipal || 'calibracion',
-    items: payload.items || [],
-    subtotalCOP: totales.subtotalCOP,
-    descuentoPct: Math.max(0, Math.min(100, Number(payload.descuentoPct) || 0)),
-    valorDescuentoCOP: totales.valorDescuentoCOP,
-    baseNetaCOP: totales.baseNetaCOP,
-    ivaPct: Number(payload.ivaPct) === 0 ? 0 : 19,
-    ivaCOP: totales.ivaCOP,
-    totalCOP: totales.totalCOP,
-    costoEstimadoCOP: totales.costoEstimadoCOP,
-    margenEstimadoPct: totales.margenEstimadoPct,
-    hojaCosteo: payload.hojaCosteo || null,
-    validezDias: Math.max(1, Number(payload.validezDias) || 15),
     condicionesPago: payload.condicionesPago || 'contado',
-    requierePagoPrevioEntrega: Boolean(payload.requierePagoPrevioEntrega),
-    notas: String(payload.notas || '').trim(),
-    updatedAt: nowIso,
+    hojaCosteo: payload.hojaCosteo || null,
+  }, params || undefined);
+
+  const cotRef = erpDoc('erp_cotizaciones', cotId);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(cotRef);
+    if (!snap.exists()) throw new Error('COTIZACION_NO_EXISTE');
+    const current = snap.data();
+    if (['aceptada', 'enviada', 'rechazada', 'vencida'].includes(current.estado)) {
+      throw new Error(`No es posible editar una cotización en estado ${current.estado}.`);
+    }
+    tx.update(cotRef, {
+      lineaPrincipal: payload.lineaPrincipal || 'calibracion',
+      items: payload.items || [],
+      subtotalCOP: totales.subtotalCOP,
+      descuentoPct: Math.max(0, Math.min(100, Number(payload.descuentoPct) || 0)),
+      valorDescuentoCOP: totales.valorDescuentoCOP,
+      baseNetaCOP: totales.baseNetaCOP,
+      ivaPct: Number(payload.ivaPct) === 0 ? 0 : 19,
+      ivaCOP: totales.ivaCOP,
+      totalCOP: totales.totalCOP,
+      costoEstimadoCOP: totales.costoTotalCOP ?? 0,
+      margenEstimadoPct: totales.margenEstimadoPct,
+      hojaCosteo: payload.hojaCosteo || null,
+      validezDias: Math.max(1, Number(payload.validezDias) || 15),
+      condicionesPago: payload.condicionesPago || 'contado',
+      requierePagoPrevioEntrega: Boolean(payload.requierePagoPrevioEntrega),
+      notas: String(payload.notas || '').trim(),
+      updatedAt: nowIso,
+    });
   });
 }
 
@@ -419,6 +430,13 @@ export async function transitionCotizacionRemote({
     patch.historialVersiones = [...(cotizacion.historialVersiones || []), snapshot];
     patch.versionActual = (cotizacion.versionActual || 1) + 1;
     patch.tokenPublicoOferta = generateOpaqueToken(32);
+    patch.aceptacionDocumentoUrl = null;
+    patch.aceptacionNombreFirmante = null;
+    patch.aceptacionOrdenCompraNum = null;
+    patch.aperturasCount = 0;
+    patch.descargasPdfCount = 0;
+    patch.dispositivosUnicosCount = 0;
+    patch.ultimaAperturaAt = null;
   }
 
   await updateDoc(erpDoc('erp_cotizaciones', cotizacion.id), patch);
@@ -459,6 +477,9 @@ export async function acceptCotizacionAndCreateOS({
     if (!cotSnap.exists()) throw new Error('COTIZACION_NO_ENCONTRADA');
     if (cotSnap.data()?.estado === 'aceptada') throw new Error('COTIZACION_YA_ACEPTADA');
 
+    const opRef = cotizacion.oportunidadId ? erpDoc('erp_oportunidades', cotizacion.oportunidadId) : null;
+    const opSnap = opRef ? await tx.get(opRef) : null;
+
     consecutivoOS = await nextCounterInTx(tx, 'OS', 'OS', false);
 
     tx.update(cotRef, {
@@ -469,8 +490,8 @@ export async function acceptCotizacionAndCreateOS({
       updatedAt: nowIso,
     });
 
-    if (cotizacion.oportunidadId) {
-      tx.update(erpDoc('erp_oportunidades', cotizacion.oportunidadId), {
+    if (opRef && opSnap?.exists()) {
+      tx.update(opRef, {
         estado: 'aceptada',
         osId: osRef.id,
         updatedAt: nowIso,
@@ -478,7 +499,11 @@ export async function acceptCotizacionAndCreateOS({
     }
 
     const linea = cotizacion.lineaPrincipal || 'calibracion';
-    const plazoPagoDias = Number(cotizacion.hojaCosteo?.plazoPagoDias ?? (cotizacion.condicionesPago === 'credito_60' ? 60 : cotizacion.condicionesPago === 'credito_30' ? 30 : 0));
+    const plazoPagoDias = cotizacion.condicionesPago === 'credito_60'
+      ? 60
+      : cotizacion.condicionesPago === 'credito_30'
+      ? 30
+      : Number(cotizacion.hojaCosteo?.plazoPagoDias ?? 0);
     const fechaCompromisoFinal = fechaCompromiso || new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
     const baseNetaOS = Math.max(0, Number(cotizacion.baseNetaCOP) || 0);
     const totalOS = Math.max(0, Number(cotizacion.totalCOP) || 0);
@@ -614,27 +639,57 @@ export async function transitionOrdenServicioRemote({
   // EX-04 Reapertura atómica
   if (['5_liberada', '6_entregada_cerrada'].includes(os.estado) && destino === '3_en_ejecucion') {
     const eqSnap = await getDocs(query(erpCol('erp_equipos_os'), where('osId', '==', os.id)));
-    const eqs = eqSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    const { os: nextOs, equipos: nextEqs } = aplicarReprocesoEx04({ os, equipos: eqs, nowIso });
-    const batch = writeBatch(db);
-    batch.update(erpDoc('erp_ordenes_servicio', os.id), {
-      estado: nextOs.estado,
-      reprocesosCount: nextOs.reprocesosCount,
-      fechaReprocesoAt: nextOs.fechaReprocesoAt,
-      liberadoPorUid: null,
-      fechaLiberacion: null,
-      firmaLiberacionHash: null,
-      autorrevisadoDiferido: false,
-      entregaFisicaAt: null,
-      entregaDocumentalAt: null,
-      actaEntregaNum: null,
-      updatedAt: nowIso,
+    const eqIds = eqSnap.docs.map((d) => d.id);
+    const osRef = erpDoc('erp_ordenes_servicio', os.id);
+    return runTransaction(db, async (tx) => {
+      const osSnap = await tx.get(osRef);
+      if (!osSnap.exists()) throw new Error('OS_NO_EXISTE');
+      const liveOs = { id: os.id, ...osSnap.data() };
+      const liveEqs = [];
+      for (const eqId of eqIds) {
+        const es = await tx.get(erpDoc('erp_equipos_os', eqId));
+        if (es.exists()) liveEqs.push({ id: eqId, ...es.data() });
+      }
+      if (!['5_liberada', '6_entregada_cerrada'].includes(liveOs.estado)) {
+        throw new Error('REAPERTURA_EX04_NO_PERMITIDA');
+      }
+      const { os: nextOs, equipos: nextEqs } = aplicarReprocesoEx04({ os: liveOs, equipos: liveEqs, nowIso });
+      tx.update(osRef, {
+        estado: nextOs.estado,
+        reprocesosCount: nextOs.reprocesosCount,
+        fechaReprocesoAt: nextOs.fechaReprocesoAt,
+        liberadoPorUid: null,
+        fechaLiberacion: null,
+        firmaLiberacionHash: null,
+        autorrevisadoDiferido: false,
+        entregaFisicaAt: null,
+        entregaDocumentalAt: null,
+        actaEntregaNum: null,
+        updatedAt: nowIso,
+      });
+      nextEqs.forEach((e) => {
+        tx.update(erpDoc('erp_equipos_os', e.id), {
+          estadoEquipo: 'en_proceso',
+          certificadoUrl: null,
+          certificadoStoragePath: null,
+          lastSyncKey: null,
+          updatedAt: nowIso,
+        });
+      });
+      tx.set(doc(erpCol('erp_excepciones')), {
+        osId: os.id,
+        consecutivoOS: liveOs.consecutivoOS || os.consecutivoOS || null,
+        codigo: 'EX-04',
+        tipo: 'EX-04',
+        estado: 'abierta',
+        bloqueaOS: false,
+        descripcion: 'Reapertura post-liberación (EX-04)',
+        registradoPorUid: uid,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      return nextOs;
     });
-    nextEqs.forEach((e) => {
-      batch.update(erpDoc('erp_equipos_os', e.id), { estadoEquipo: 'en_proceso', updatedAt: nowIso });
-    });
-    await batch.commit();
-    return nextOs;
   }
 
   const patch = { estado: destino, updatedAt: nowIso };
@@ -654,7 +709,10 @@ export async function transitionOrdenServicioRemote({
     patch.motivoBloqueo = null;
   }
   if (destino === '5_liberada') {
-    const firmaData = contexto.firmaCanvasDataUrl || `FIRMA_${uid}_${nowIso}`;
+    const firmaData = String(contexto.firmaCanvasDataUrl || '').trim();
+    if (!/^data:image\/png;base64,[A-Za-z0-9+/=]{100,}$/.test(firmaData)) {
+      throw new Error('FIRMA_DIGITAL_OBLIGATORIA: Se requiere firma digital manuscrita PNG válida en pantalla.');
+    }
     patch.liberadoPorUid = uid;
     patch.fechaLiberacion = nowIso;
     patch.firmaLiberacionHash = await sha256Hex(`${os.id}|${uid}|${nowIso}|${firmaData}`);
@@ -666,16 +724,157 @@ export async function transitionOrdenServicioRemote({
     patch.entregaDocumentalAt = nowIso;
   }
 
-  await updateDoc(erpDoc('erp_ordenes_servicio', os.id), patch);
-
-  if (destino === '5_liberada' && Array.isArray(contexto.equipos) && contexto.equipos.length > 0) {
-    const batch = writeBatch(db);
-    contexto.equipos.forEach((e) => {
-      batch.update(erpDoc('erp_equipos_os', e.id), { estadoEquipo: 'liberado', updatedAt: nowIso });
+  if (destino === '5_liberada') {
+    let eqIds = Array.isArray(contexto.equipos) ? contexto.equipos.map((e) => e.id).filter(Boolean) : [];
+    if (eqIds.length === 0) {
+      const eqSnap = await getDocs(query(erpCol('erp_equipos_os'), where('osId', '==', os.id)));
+      eqIds = eqSnap.docs.map((d) => d.id);
+    }
+    const osRef = erpDoc('erp_ordenes_servicio', os.id);
+    await runTransaction(db, async (tx) => {
+      const osSnap = await tx.get(osRef);
+      if (!osSnap.exists()) throw new Error('OS_NO_EXISTE');
+      const liveOs = osSnap.data();
+      if (liveOs.estado !== '4_pendiente_liberacion') {
+        throw new Error('LIBERACION_NO_PERMITIDA: La orden ya no está pendiente de liberación.');
+      }
+      if (liveOs.pendienteLegalizacionOC) {
+        throw new Error('OC_PENDIENTE_LEGALIZACION: Legaliza la Orden de Compra antes de liberar.');
+      }
+      const nextPatch = {
+        ...patch,
+        autorrevisadoDiferido: Boolean(liveOs.ejecutadoPorUid && liveOs.ejecutadoPorUid === uid),
+      };
+      tx.update(osRef, nextPatch);
+      eqIds.forEach((eqId) => {
+        tx.update(erpDoc('erp_equipos_os', eqId), { estadoEquipo: 'liberado', updatedAt: nowIso });
+      });
+      patch.autorrevisadoDiferido = nextPatch.autorrevisadoDiferido;
     });
-    await batch.commit();
+    return patch;
   }
+
+  await updateDoc(erpDoc('erp_ordenes_servicio', os.id), patch);
   return patch;
+}
+
+export async function legalizarOrdenSinCotizacionTx({ osId, cotizacionId, ordenCompraCliente }) {
+  const cotId = String(cotizacionId || '').trim();
+  const oc = String(ordenCompraCliente || '').trim();
+  if (!cotId || !oc) {
+    throw new Error('LEGALIZACION_INCOMPLETA: Debes vincular cotización aprobada y número de Orden de Compra.');
+  }
+  const nowIso = new Date().toISOString();
+  const osRef = erpDoc('erp_ordenes_servicio', osId);
+  const cotRef = erpDoc('erp_cotizaciones', cotId);
+  await runTransaction(db, async (tx) => {
+    const [osSnap, cotSnap] = await Promise.all([tx.get(osRef), tx.get(cotRef)]);
+    if (!osSnap.exists()) throw new Error('OS_NO_EXISTE');
+    if (!cotSnap.exists()) throw new Error('COTIZACION_NO_EXISTE');
+    const osData = osSnap.data();
+    const cot = cotSnap.data();
+    if (!osData.pendienteLegalizacionOC) {
+      throw new Error('ORDEN_YA_LEGALIZADA');
+    }
+    if (!['aceptada', 'enviada'].includes(cot.estado)) {
+      throw new Error('COTIZACION_NO_VIGENTE_PARA_LEGALIZAR');
+    }
+    if (osData.clienteId && (!cot.clienteId || cot.clienteId !== osData.clienteId)) {
+      throw new Error('CLIENTE_MISMATCH_OC: La cotización no pertenece al cliente de esta orden.');
+    }
+    tx.update(osRef, {
+      cotizacionId: cotId,
+      ordenCompraCliente: oc,
+      items: cot.items ?? osData.items ?? [],
+      subtotalOSCOP: Number(cot.subtotalCOP ?? osData.subtotalOSCOP ?? 0),
+      descuentoOSCOP: Number(cot.valorDescuentoCOP ?? 0),
+      baseNetaOSCOP: Number(cot.baseNetaCOP ?? 0),
+      ivaOSCOP: Number(cot.ivaCOP ?? 0),
+      totalOSCOP: Number(cot.totalCOP ?? osData.totalOSCOP ?? 0),
+      costoPresupuestadoCOP: Number(cot.hojaCosteo?.costoTotalPresupuestadoCOP ?? cot.costoEstimadoCOP ?? 0),
+      pendienteLegalizacionOC: false,
+      updatedAt: nowIso,
+    });
+  });
+}
+
+export async function blockExcepcionAndMoveTx({ os, codigo, descripcion, uid, rol, isSuperAdmin, isSuplenteGerenteActivo }) {
+  const motivo = `${codigo}: ${String(descripcion || '').trim()}`;
+  const check = canTransitionOS({
+    os,
+    destino: 'bloqueada_excepcion',
+    rol,
+    isSuperAdmin,
+    isSuplenteGerenteActivo,
+    contexto: { motivoBloqueo: motivo },
+  });
+  if (!check.allowed) throw new Error(check.reason || 'TRANSICION_OS_DENEGADA');
+  const nowIso = new Date().toISOString();
+  const exRef = doc(erpCol('erp_excepciones'));
+  const osRef = erpDoc('erp_ordenes_servicio', os.id);
+  await runTransaction(db, async (tx) => {
+    const osSnap = await tx.get(osRef);
+    if (!osSnap.exists()) throw new Error('OS_NO_EXISTE');
+    const liveOs = osSnap.data();
+    if (!['2_programada', '3_en_ejecucion', '4_pendiente_liberacion'].includes(liveOs.estado)) {
+      throw new Error('BLOQUEO_EXCEPCION_NO_PERMITIDO');
+    }
+    tx.set(exRef, {
+      id: exRef.id,
+      osId: os.id,
+      consecutivoOS: liveOs.consecutivoOS || os.consecutivoOS,
+      codigo,
+      descripcion: String(descripcion || '').trim(),
+      bloqueaOS: true,
+      estado: 'abierta',
+      reportadoPorUid: uid,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    tx.update(osRef, {
+      estado: 'bloqueada_excepcion',
+      estadoPrevio: liveOs.estado,
+      motivoBloqueo: motivo,
+      bloqueadaDesdeAt: nowIso,
+      updatedAt: nowIso,
+    });
+  });
+  return exRef.id;
+}
+
+export async function resolveExcepcionAndUnblockTx({ os, exId, uid, rol, isSuperAdmin, isSuplenteGerenteActivo, nota = 'Resuelta desde Órdenes' }) {
+  const check = canTransitionOS({
+    os,
+    destino: os.estadoPrevio,
+    rol,
+    isSuperAdmin,
+    isSuplenteGerenteActivo,
+    contexto: { excepcionResuelta: true },
+  });
+  if (!check.allowed) throw new Error(check.reason || 'TRANSICION_OS_DENEGADA');
+  const nowIso = new Date().toISOString();
+  const osRef = erpDoc('erp_ordenes_servicio', os.id);
+  const exRef = exId ? erpDoc('erp_excepciones', exId) : null;
+  await runTransaction(db, async (tx) => {
+    const osSnap = await tx.get(osRef);
+    if (!osSnap.exists()) throw new Error('OS_NO_EXISTE');
+    const liveOs = osSnap.data();
+    if (liveOs.estado !== 'bloqueada_excepcion') {
+      throw new Error('OS_NO_BLOQUEADA');
+    }
+    const exSnap = exRef ? await tx.get(exRef) : null;
+    const pausadas = liveOs.bloqueadaDesdeAt ? Math.max(0, horasEntre(liveOs.bloqueadaDesdeAt, nowIso)) : 0;
+    if (exSnap?.exists()) {
+      tx.update(exRef, { estado: 'resuelta', aprobadoPorUid: uid, resolucion: nota, resolvedAt: nowIso, updatedAt: nowIso });
+    }
+    tx.update(osRef, {
+      estado: liveOs.estadoPrevio,
+      horasPausadasSLA: Math.round(((Number(liveOs.horasPausadasSLA) || 0) + pausadas) * 100) / 100,
+      bloqueadaDesdeAt: null,
+      motivoBloqueo: null,
+      updatedAt: nowIso,
+    });
+  });
 }
 
 export async function updateOsFields(osId, patch) {
@@ -719,6 +918,7 @@ export async function createExcepcionErp(payload, uid) {
     osId: payload.osId,
     consecutivoOS: payload.consecutivoOS || '',
     codigo: payload.codigo || 'EX-01',
+    bloqueaOS: payload.bloqueaOS !== false,
     estado: 'abierta',
     descripcion: String(payload.descripcion || '').trim(),
     reportadoPorUid: uid,
@@ -728,13 +928,13 @@ export async function createExcepcionErp(payload, uid) {
   return ref.id;
 }
 
-export async function resolveExcepcionErp(exId, uid, resolucionNota = '') {
+export async function resolveExcepcionErp(exId, uid, resolucion = '') {
   const nowIso = new Date().toISOString();
   await updateDoc(erpDoc('erp_excepciones', exId), {
     estado: 'resuelta',
     aprobadoPorUid: uid,
-    resolucionNota: String(resolucionNota || '').trim(),
-    resueltaAt: nowIso,
+    resolucion: String(resolucion || '').trim(),
+    resolvedAt: nowIso,
     updatedAt: nowIso,
   });
 }
@@ -828,6 +1028,13 @@ export async function createRemisionLogistica(payload, uid) {
   let consecutivo = '';
 
   await runTransaction(db, async (tx) => {
+    const usaInventario =
+      ['despacho_muestra_demo', 'retorno_muestra_demo', 'despacho_venta'].includes(tipo) &&
+      payload.inventarioItemId &&
+      Number(payload.cantidad) > 0;
+    const invRef = usaInventario ? erpDoc('erp_inventario_lab', payload.inventarioItemId) : null;
+    const invSnap = invRef ? await tx.get(invRef) : null;
+
     consecutivo = await nextCounterInTx(tx, counterTipo, counterTipo, false);
     tx.set(remRef, {
       consecutivo,
@@ -848,48 +1055,45 @@ export async function createRemisionLogistica(payload, uid) {
       updatedAt: nowIso,
     });
 
-    if (['despacho_muestra_demo', 'retorno_muestra_demo', 'despacho_venta'].includes(tipo) && payload.inventarioItemId && Number(payload.cantidad) > 0) {
+    if (usaInventario && invSnap?.exists()) {
       const qty = Number(payload.cantidad);
-      const invRef = erpDoc('erp_inventario_lab', payload.inventarioItemId);
-      const invSnap = await tx.get(invRef);
-      if (invSnap.exists()) {
-        const d = invSnap.data() || {};
-        const stockActual = Number(d.stockActual) || 0;
-        const stockReservado = Number(d.stockReservado) || 0;
-        const stockEnDemo = Number(d.stockEnDemo) || 0;
-        const stockDisponible = Math.max(0, stockActual - stockReservado - stockEnDemo);
+      const d = invSnap.data() || {};
+      const stockActual = Number(d.stockActual) || 0;
+      const stockReservado = Number(d.stockReservado) || 0;
+      const stockEnDemo = Number(d.stockEnDemo) || 0;
+      const stockDisponible = Math.max(0, stockActual - stockReservado - stockEnDemo);
 
-        if (tipo === 'despacho_muestra_demo') {
-          if (stockDisponible < qty) throw new Error('STOCK_INSUFICIENTE_PARA_DEMO');
-          tx.update(invRef, { stockEnDemo: stockEnDemo + qty, updatedAt: nowIso });
-        } else if (tipo === 'retorno_muestra_demo') {
-          tx.update(invRef, { stockEnDemo: Math.max(0, stockEnDemo - qty), updatedAt: nowIso });
-        } else if (tipo === 'despacho_venta') {
-          if (stockActual < qty) throw new Error('STOCK_INSUFICIENTE_PARA_VENTA');
-          tx.update(invRef, {
-            stockActual: Math.max(0, stockActual - qty),
-            stockReservado: Math.max(0, stockReservado - qty),
-            updatedAt: nowIso,
-          });
-        }
-
-        const movTipo =
-          tipo === 'despacho_muestra_demo'
-            ? 'salida_muestra_demo'
-            : tipo === 'retorno_muestra_demo'
-              ? 'retorno_muestra_demo'
-              : 'salida_venta_vitrina';
-        tx.set(doc(erpCol('erp_movimientos_inventario')), {
-          itemId: payload.inventarioItemId,
-          tipo: movTipo,
-          cantidad: qty,
-          costoUnitarioCOP: Number(d.costoUnitarioPromedioCOP) || 0,
-          costoTotalCOP: (Number(d.costoUnitarioPromedioCOP) || 0) * qty,
-          remisionId: remRef.id,
-          registradoPorUid: uid,
-          createdAt: nowIso,
+      if (tipo === 'despacho_muestra_demo') {
+        if (stockDisponible < qty) throw new Error('STOCK_INSUFICIENTE_PARA_DEMO');
+        tx.update(invRef, { stockEnDemo: stockEnDemo + qty, updatedAt: nowIso });
+      } else if (tipo === 'retorno_muestra_demo') {
+        tx.update(invRef, { stockEnDemo: Math.max(0, stockEnDemo - qty), updatedAt: nowIso });
+      } else if (tipo === 'despacho_venta') {
+        if (stockActual < qty) throw new Error('STOCK_INSUFICIENTE_PARA_VENTA');
+        tx.update(invRef, {
+          stockActual: Math.max(0, stockActual - qty),
+          stockReservado: Math.max(0, stockReservado - qty),
+          updatedAt: nowIso,
         });
       }
+
+      const movTipo =
+        tipo === 'despacho_muestra_demo'
+          ? 'salida_muestra_demo'
+          : tipo === 'retorno_muestra_demo'
+            ? 'retorno_muestra_demo'
+            : 'salida_venta_vitrina';
+      tx.set(doc(erpCol('erp_movimientos_inventario')), {
+        itemId: payload.inventarioItemId,
+        tipo: movTipo,
+        cantidad: qty,
+        costoUnitarioCOP: Number(d.costoUnitarioPromedioCOP) || 0,
+        costoTotalCOP: (Number(d.costoUnitarioPromedioCOP) || 0) * qty,
+        remisionId: remRef.id,
+        registradoPorUid: uid,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
     }
   });
 
@@ -900,6 +1104,8 @@ export async function saveHitoProyecto(payload, existingId = null) {
   const nowIso = new Date().toISOString();
   const data = {
     osId: payload.osId,
+    consecutivoOS: String(payload.consecutivoOS || '').trim(),
+    clienteId: String(payload.clienteId || '').trim(),
     titulo: String(payload.titulo || '').trim(),
     porcentajeCobro: Math.max(0, Math.min(100, Number(payload.porcentajeCobro) || 0)),
     montoHitoCOP: Math.max(0, Number(payload.montoHitoCOP) || 0),
@@ -1117,6 +1323,7 @@ export async function exportarLoteSiigoTx({
       ivaCOP: Math.max(0, Math.round(ivaCOP)),
       exportadoPorUid: uid,
       createdAt: nowIso,
+      updatedAt: nowIso,
     });
 
     for (const refItem of documentosRefs) {

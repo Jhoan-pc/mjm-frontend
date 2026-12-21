@@ -729,7 +729,7 @@ export default function KanbanMetrologico() {
                   ...(closureAct.es_simulado !== undefined ? { es_simulado: closureAct.es_simulado } : {})
                 };
 
-                addActivity(correctiveAct);
+                await addActivity(correctiveAct);
 
                 sendMetrologyEmailAlert({
                   activity: correctiveAct,

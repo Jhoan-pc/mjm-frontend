@@ -573,6 +573,10 @@ exports.uploadPublicQuoteAcceptance = onCall({ region: "us-central1" }, async (r
   if (d.estado !== "enviada") {
     throw new HttpsError("failed-precondition", "La oferta no está en estado enviada.");
   }
+  const expMs = d.fechaEnvio ? Date.parse(d.fechaEnvio) + (Number(d.validezDias) || 15) * 86400000 : Infinity;
+  if (Number.isFinite(expMs) && Date.now() > expMs) {
+    throw new HttpsError("failed-precondition", "La oferta ha vencido.");
+  }
 
   const safeName = String(archivoNombre || "aceptacion.pdf")
     .replace(/[^a-zA-Z0-9._-]/g, "_")

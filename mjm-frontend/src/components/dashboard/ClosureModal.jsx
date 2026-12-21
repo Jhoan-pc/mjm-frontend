@@ -134,8 +134,8 @@ export default function ClosureModal({ activity, onClose, onFinish }) {
 
   // Evaluación matemática de conformidad metrológica ISO 10012: |Error| + Incertidumbre <= Límite Aceptable
   const compliance = useMemo(() => {
-    if (isNaN(parsedError) || isNaN(parsedIncertidumbre) || isNaN(parsedCriterio)) {
-      return 'Conforme';
+    if (!Number.isFinite(parsedError) || !Number.isFinite(parsedIncertidumbre) || !Number.isFinite(parsedCriterio)) {
+      return 'Pendiente';
     }
     return (Math.abs(parsedError) + parsedIncertidumbre <= parsedCriterio) ? 'Conforme' : 'No Conforme';
   }, [parsedError, parsedIncertidumbre, parsedCriterio]);
@@ -269,7 +269,7 @@ export default function ClosureModal({ activity, onClose, onFinish }) {
           await uploadBytes(fileRef, file);
           certificado_url = await getDownloadURL(fileRef);
         } catch (error) {
-          console.warn("Aviso al subir archivo a storage:", error.message);
+          throw new Error(`No se pudo subir el soporte a Storage: ${error.message}`);
         }
       }
 

@@ -1,9 +1,9 @@
 # 🧭 Atlas Topológico Estructural & Matriz de Correspondencia E2E
 
 ## Proyecto: MJM Metrología SaaS (`mjm-frontend`)
-## Versión Atlas: `v2.5.0` (Único Atlas Canónico Vigente — Fase 1 `v2.1.0` + Fase 2 ERP MJM `v2.5.0` Completa + Caja Negra)
-## Marco Normativo: Vinculado a [`SPEC.md`](../../SPEC.md) (`v2.1.0`) y [`SPEC_FASE_2_ERP_MJM.md`](./SPEC_FASE_2_ERP_MJM.md) (`v2.5.0`)
-## Fecha de Levantamiento: `2026-12-18T10:25:00-05:00`
+## Versión Atlas: `v2.6.0` (Único Atlas Canónico Vigente — Fase 1 `v2.1.0` + Fase 2 ERP MJM `v2.6.0` 5 Workspaces & Shared ERP Kit + Auditoría E2E Flujos)
+## Marco Normativo: Vinculado a [`SPEC.md`](../../SPEC.md) (`v2.1.0`) y [`SPEC_FASE_2_ERP_MJM.md`](./SPEC_FASE_2_ERP_MJM.md) (`v2.6.0`)
+## Fecha de Levantamiento: `2026-12-21T13:55:00-05:00`
 ## Cobertura Forense: 100% de los bytes inspeccionados (44 archivos activos en `src/` — 43 `.js/.jsx` + `index.css` — tras poda segura de 6 huérfanos, `functions/index.js` v2 Node 22, `firestore.rules`, `storage.rules`, `firestore.indexes.json`, `firebase.json`, `index.html`, `tailwind.config.js`, `vite.config.js`, `package.json`, `12` suites en `test/`)
 
 > **Vínculo Constitucional con el SDD:**
@@ -295,9 +295,20 @@ sequenceDiagram
 ### Inventario Real Fase 2 Consagrado en Disco (`v2.5.0`)
 - **Núcleos & Utilidades:** `src/utils/erpCore.js`, `src/utils/erpSimuladorAseguramiento.js`, `src/utils/erpGuides.js`, `src/utils/erpNav.js`, `src/utils/gembaBlackBox.js`, `src/hooks/useErpBootstrap.js`.
 - **Servicios & Store:** `src/services/erpService.js`, `src/store/erpStore.js`, `src/config/firebase.js` (`functions` exportado).
-- **Componentes & Guardas:** `src/components/RoleRoute.jsx`, `src/components/GembaErrorBoundary.jsx`, `src/components/erp/ProcessTooltip.jsx`, `src/components/erp/ModuleProcessGuide.jsx`, `src/components/erp/ShadowTenantSwitcher.jsx`.
-- **13 Módulos ERP (`/dashboard/erp/*`):** `ErpBuzonGerencia.jsx`, `ErpComercial.jsx`, `ErpCatalogo.jsx`, `ErpCotizador.jsx`, `ErpOrdenes.jsx`, `ErpLaboratorio.jsx`, `ErpLiberacion.jsx`, `ErpProyectosHitos.jsx`, `ErpTesoreria.jsx`, `ErpGastosCampo.jsx`, `ErpCronogramaGlobal.jsx`, `ErpSimuladorAseguramiento.jsx`, `ErpIndicadores.jsx`.
+- **Componentes & Guardas:** `src/components/RoleRoute.jsx`, `src/components/GembaErrorBoundary.jsx`, `src/components/erp/` (`ErpPageHeader`, `ErpStatCard`, `ErpStatusBadge`, `ErpEmptyState`, `ErpActionModal`, `ErpField`, `ErpDrawer`, `ErpDataTable`, `ErpWorkspaceTabs`, `ProcessTooltip`, `ModuleProcessGuide`, `ShadowTenantSwitcher`).
+- **13 Módulos ERP en 5 Workspaces (`/dashboard/erp/*`):** `ErpBuzonGerencia.jsx`, `ErpComercial.jsx`, `ErpCatalogo.jsx`, `ErpCotizador.jsx`, `ErpOrdenes.jsx`, `ErpLaboratorio.jsx`, `ErpLiberacion.jsx`, `ErpProyectosHitos.jsx`, `ErpTesoreria.jsx`, `ErpGastosCampo.jsx`, `ErpCronogramaGlobal.jsx`, `ErpSimuladorAseguramiento.jsx`, `ErpIndicadores.jsx`.
 - **Portales Públicos:** `src/pages/public/OfertaPublicaCliente.jsx` (`/oferta/:token`), `src/pages/public/EstadoPublicoOS.jsx` (`/estado/:token`).
+
+### Cierre de Auditoría E2E de Flujos del Atlas (`2026-12-21`)
+- **Fase 2 ERP — Flujos Críticos Reparados:**
+  - `erpService.js`: `costoEstimadoCOP: totales.costoTotalCOP ?? 0` en borradores/edición de cotizaciones; `createRemisionLogistica` con `tx.get` antes de `tx.set`; limpieza de aceptación/telemetría al versionar oferta; registro `EX-04` en `erp_excepciones` al reabrir OS; `updatedAt` en `erp_movimientos_inventario` y `erp_lotes_siigo`; lectura previa de oportunidad en `acceptCotizacionAndCreateOS`.
+  - `erpStore.js` & `authStore.js`: listeners `movimientosInv`, `lotesSiigo` y `ofertaEventos` ordenados por `createdAt`; método `loadShadowTenants()` implementado; referencia estable de cleanup en `_extraCleanups`.
+  - `App.jsx` & `DashboardLayout.jsx`: `FeatureRoute` y sidebar habilitados para staff MJM al inspeccionar Shadow Tenants; telemetría `system_telemetry_errors` con `user.tenantId` en Shadow Tenants; `syncTenant` desacoplado de `isDarkMode`.
+  - `firestore.rules`, `storage.rules` & `functions/index.js`: `loteSiigoId` habilitado para `mjm_admin` en OS y hitos aprobados; `sincronizadoSiigo` habilitado para `mjm_contadora` en `erp_proveedores`; transición `captada|calificada -> cotizada -> aceptada` alineada en `erp_oportunidades`; fallback a `usuarios/{uid}` en `storage.rules`; validación de vigencia `OFERTA_VENCIDA` en `uploadPublicQuoteAcceptance`.
+  - **Vistas ERP (`13/13` <= 600 L):** `ErpCronogramaGlobal` consulta por `tenantId` autorizado (sin `permission-denied`); `ErpCotizador` agrega `lineaPrincipal`, `validezDias`, `notas`, `requierePagoPrevioEntrega`, botón `Solicitar Aprobación Gerencia` y link de OC; `ErpBuzonGerencia` valida modo ausencia y enlaza módulos/OC; `ErpLaboratorio` captura `instrumentId`/`resultadoConformidad`, respeta RBAC en inventario/logística y MIME; `ErpLiberacion` oculta liberar si `pendienteLegalizacionOC` y filtra `ocModal`; `ErpProyectosHitos` respeta RBAC y cancelación de archivo; `ErpTesoreria` pasa totales COP a Siigo y campos fiscales/OS en movimiento manual; `ErpGastosCampo` agrega `nitProveedor`, `fechaGasto` y link a soporte.
+- **Fase 1 — Cables Pelados Conectados:**
+  - `ServicesPortfolio.jsx:755` (`Explorar en Vivo` en video modal -> demo `/dashboard`), `HierarchyTree.jsx:533` (`activeFilter`/`onFilterChange`), `ChatbotSubmissions.jsx:144` (`Gestionar` -> WhatsApp/Email), `KanbanMetrologico.jsx:732` (`await addActivity`), `AsegMetrologico.jsx:1052` (alerta vencida sin supresión), `ClosureModal.jsx:136,265` (`Pendiente` en `NaN` y error explícito en Storage), `emailAlertService.js:130` (origen dinámico), `PanolPrestamos.jsx:894,976` (confirmación + `.catch`), `index.html:75` (`/logo_azul_sin_fondo.png`).
+- **Pendiente para Producción (solo bajo orden `publish`):** Desplegar `firestore.rules`, `storage.rules`, `functions/index.js` y `hosting` en `mjm-core-bd` (no publicado aún).
 - **Backend & Scripts:** `functions/authz.js`, `functions/dateUtils.js`, `functions/index.js` (`provisionErpUser`, `revokeUserSession`, `createShadowTenant`, `getPublicOfferAndRecordEvent`, `uploadPublicQuoteAcceptance`, `getPublicOsStatus`, `syncCertificateToClientTenant`, `scheduledPostventaDaily`, `analyzeMetrologyCertificate`), `scripts/seed-erp-mjm.mjs`, `scripts/migrate_appsheet_erp.mjs`.
 - **Pruebas:** `53/53` PASS en `npm test` (8 suites: `metrology`, `panol`, `biComando`, `certificateEval`, `erpCore`, `dateUtilsParity`, `erpSimulador`, `gembaBlackBox`) + `test/rules.test.mjs` (`@firebase/rules-unit-testing@^5.0.0`).
 - **Pendientes Externos:** (1) Java JDK en host para correr `npm run test:rules` en emulador local, (2) códigos internos de Siigo Nube de Contadora + `.xlsx` de Comprobantes Contables + exportación real AppSheet.

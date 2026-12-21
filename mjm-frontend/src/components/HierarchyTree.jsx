@@ -538,6 +538,8 @@ export default function HierarchyTree({ instruments = [], activeFilter = null, o
               onToggleStatus={isSuperAdmin ? handleToggleStatus : null}
               instruments={instruments}
               forceExpanded={globalExpanded}
+              activeFilter={activeFilter}
+              onFilterChange={onFilterChange}
             />
           ))
         )}

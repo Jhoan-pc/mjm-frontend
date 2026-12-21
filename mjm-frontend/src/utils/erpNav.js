@@ -1,22 +1,34 @@
 /**
- * @fileoverview Helpers de navegación, breadcrumbs por ruta completa y badges RBAC para ERP MJM.
- * Mantiene DashboardLayout.jsx delgado (Thin UI).
+ * @fileoverview Helpers de navegación en 5 Workspaces, breadcrumbs limpios y badges RBAC para ERP MJM.
+ * Mantiene ERP_NAV_CONFIG plano para compatibilidad directa con App.jsx.
  */
 
+export const ERP_WORKSPACES = [
+  { key: 'direccion', label: 'Dirección', iconName: 'Inbox' },
+  { key: 'comercial', label: 'Comercial', iconName: 'Briefcase' },
+  { key: 'operaciones', label: 'Operaciones', iconName: 'Microscope' },
+  { key: 'finanzas', label: 'Finanzas', iconName: 'Landmark' },
+  { key: 'planeacion', label: 'Planeación', iconName: 'CalendarClock' },
+];
+
 export const ERP_NAV_CONFIG = [
-  { key: 'gerencia', label: 'Buzón Gerencia', path: '/dashboard/erp/gerencia', roles: ['mjm_gerente'], allowSuplente: true },
-  { key: 'comercial', label: 'CRM & Comercial', path: '/dashboard/erp/comercial', roles: ['mjm_gerente', 'mjm_admin', 'mjm_asistente'] },
-  { key: 'cotizador', label: 'Cotizador ERP', path: '/dashboard/erp/cotizador', roles: ['mjm_gerente', 'mjm_admin'] },
-  { key: 'catalogo', label: 'Catálogo Padre->Hijo', path: '/dashboard/erp/catalogo', roles: ['mjm_gerente', 'mjm_admin'] },
-  { key: 'ordenes', label: 'Órdenes de Servicio', path: '/dashboard/erp/ordenes', roles: ['mjm_gerente', 'mjm_admin', 'mjm_asistente', 'mjm_apoyo', 'mjm_contadora'] },
-  { key: 'laboratorio', label: 'Lab & Logística M4.1', path: '/dashboard/erp/laboratorio', roles: ['mjm_gerente', 'mjm_admin', 'mjm_asistente', 'mjm_apoyo'] },
-  { key: 'liberacion', label: 'Liberación M5', path: '/dashboard/erp/liberacion', roles: ['mjm_gerente'], allowSuplente: true },
-  { key: 'proyectos', label: 'Proyectos & Hitos', path: '/dashboard/erp/proyectos', roles: ['mjm_gerente', 'mjm_admin', 'mjm_asistente', 'mjm_apoyo'] },
-  { key: 'tesoreria', label: 'Tesorería & Siigo', path: '/dashboard/erp/tesoreria', roles: ['mjm_gerente', 'mjm_admin', 'mjm_contadora'] },
-  { key: 'gastos', label: 'Gastos de Campo', path: '/dashboard/erp/gastos', roles: ['mjm_gerente', 'mjm_admin', 'mjm_asistente', 'mjm_apoyo', 'mjm_contadora'] },
-  { key: 'indicadores', label: 'KPIs & SGC (M9)', path: '/dashboard/erp/indicadores', roles: ['mjm_gerente', 'mjm_admin'] },
-  { key: 'cronograma-global', label: 'Cronograma Global', path: '/dashboard/erp/cronograma-global', roles: ['mjm_gerente', 'mjm_admin'] },
-  { key: 'simulador-aseguramiento', label: 'Simulador 5 Años', path: '/dashboard/erp/simulador-aseguramiento', roles: ['mjm_gerente', 'mjm_admin'] },
+  { key: 'gerencia', workspace: 'direccion', label: 'Buzón & Aprobaciones', path: '/dashboard/erp/gerencia', roles: ['mjm_gerente'], allowSuplente: true },
+  { key: 'indicadores', workspace: 'direccion', label: 'KPIs & SGC', path: '/dashboard/erp/indicadores', roles: ['mjm_gerente', 'mjm_admin'] },
+
+  { key: 'comercial', workspace: 'comercial', label: 'Oportunidades & Clientes', path: '/dashboard/erp/comercial', roles: ['mjm_gerente', 'mjm_admin', 'mjm_asistente'] },
+  { key: 'cotizador', workspace: 'comercial', label: 'Cotizador', path: '/dashboard/erp/cotizador', roles: ['mjm_gerente', 'mjm_admin'] },
+  { key: 'catalogo', workspace: 'comercial', label: 'Catálogo & Tarifas', path: '/dashboard/erp/catalogo', roles: ['mjm_gerente', 'mjm_admin'] },
+  { key: 'simulador-aseguramiento', workspace: 'comercial', label: 'Simulador 5 Años', path: '/dashboard/erp/simulador-aseguramiento', roles: ['mjm_gerente', 'mjm_admin'] },
+
+  { key: 'ordenes', workspace: 'operaciones', label: 'Órdenes de Servicio', path: '/dashboard/erp/ordenes', roles: ['mjm_gerente', 'mjm_admin', 'mjm_asistente', 'mjm_apoyo', 'mjm_contadora'] },
+  { key: 'laboratorio', workspace: 'operaciones', label: 'Laboratorio & Logística', path: '/dashboard/erp/laboratorio', roles: ['mjm_gerente', 'mjm_admin', 'mjm_asistente', 'mjm_apoyo'] },
+  { key: 'liberacion', workspace: 'operaciones', label: 'Liberación Técnica', path: '/dashboard/erp/liberacion', roles: ['mjm_gerente'], allowSuplente: true },
+  { key: 'proyectos', workspace: 'operaciones', label: 'Proyectos & Hitos', path: '/dashboard/erp/proyectos', roles: ['mjm_gerente', 'mjm_admin', 'mjm_asistente', 'mjm_apoyo'] },
+
+  { key: 'tesoreria', workspace: 'finanzas', label: 'Tesorería & Cartera', path: '/dashboard/erp/tesoreria', roles: ['mjm_gerente', 'mjm_admin', 'mjm_contadora'] },
+  { key: 'gastos', workspace: 'finanzas', label: 'Gastos de Campo', path: '/dashboard/erp/gastos', roles: ['mjm_gerente', 'mjm_admin', 'mjm_asistente', 'mjm_apoyo', 'mjm_contadora'] },
+
+  { key: 'cronograma-global', workspace: 'planeacion', label: 'Cronograma & Renovaciones', path: '/dashboard/erp/cronograma-global', roles: ['mjm_gerente', 'mjm_admin'] },
 ];
 
 const EXACT_BREADCRUMBS = {
@@ -31,19 +43,19 @@ const EXACT_BREADCRUMBS = {
   '/dashboard/cotizador': 'Cotizador SaaS',
   '/dashboard/solicitudes': 'Solicitudes Chatbot',
   '/dashboard/settings': 'Ajustes del Sistema',
-  '/dashboard/erp/gerencia': 'ERP · Buzón Gerencia (M0)',
-  '/dashboard/erp/comercial': 'ERP · CRM & Comercial (M1)',
-  '/dashboard/erp/cotizador': 'ERP · Costeo & Cotizador (M2)',
-  '/dashboard/erp/catalogo': 'ERP · Catálogo Padre->Hijo',
-  '/dashboard/erp/ordenes': 'ERP · Órdenes de Servicio (M3)',
-  '/dashboard/erp/laboratorio': 'ERP · Lab & Logística (M4/M4.1)',
-  '/dashboard/erp/liberacion': 'ERP · Liberación Técnica (M5)',
-  '/dashboard/erp/proyectos': 'ERP · Proyectos por Hitos (M6)',
-  '/dashboard/erp/tesoreria': 'ERP · Tesorería & Siigo (M7)',
-  '/dashboard/erp/gastos': 'ERP · Gastos de Campo (M7.3)',
-  '/dashboard/erp/indicadores': 'ERP · KPIs & SGC (M9)',
-  '/dashboard/erp/cronograma-global': 'ERP · Cronograma Global (M8)',
-  '/dashboard/erp/simulador-aseguramiento': 'ERP · Simulador 5 Años (M8)',
+  '/dashboard/erp/gerencia': 'Dirección · Buzón & Aprobaciones',
+  '/dashboard/erp/comercial': 'Comercial · Oportunidades & Clientes',
+  '/dashboard/erp/cotizador': 'Comercial · Cotizador',
+  '/dashboard/erp/catalogo': 'Comercial · Catálogo & Tarifas',
+  '/dashboard/erp/ordenes': 'Operaciones · Órdenes de Servicio',
+  '/dashboard/erp/laboratorio': 'Operaciones · Laboratorio & Logística',
+  '/dashboard/erp/liberacion': 'Operaciones · Liberación Técnica',
+  '/dashboard/erp/proyectos': 'Operaciones · Proyectos & Hitos',
+  '/dashboard/erp/tesoreria': 'Finanzas · Tesorería & Cartera',
+  '/dashboard/erp/gastos': 'Finanzas · Gastos de Campo',
+  '/dashboard/erp/indicadores': 'Dirección · KPIs & SGC',
+  '/dashboard/erp/cronograma-global': 'Planeación · Cronograma & Renovaciones',
+  '/dashboard/erp/simulador-aseguramiento': 'Comercial · Simulador 5 Años',
 };
 
 export function getBreadcrumbLabel(pathname = '') {
@@ -70,6 +82,19 @@ export function getErpNavItems({ rol, isSuperAdmin = false, isSuplenteGerenteAct
     if (item.allowSuplente && rol === 'mjm_admin' && isSuplenteGerenteActivo) return true;
     return false;
   });
+}
+
+export function getErpWorkspaceGroups(authOpts) {
+  const allowed = getErpNavItems(authOpts);
+  return ERP_WORKSPACES.map((ws) => {
+    const tabs = allowed.filter((item) => item.workspace === ws.key);
+    return { ...ws, tabs, defaultPath: tabs[0]?.path || null };
+  }).filter((ws) => ws.tabs.length > 0);
+}
+
+export function getWorkspaceByPathname(pathname = '', authOpts = {}) {
+  const groups = getErpWorkspaceGroups(authOpts);
+  return groups.find((ws) => ws.tabs.some((t) => pathname === t.path || pathname.startsWith(`${t.path}/`))) || null;
 }
 
 const ROLE_BADGES = {

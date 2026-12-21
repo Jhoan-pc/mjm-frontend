@@ -168,11 +168,15 @@ export default function Calendario() {
       alert("Por favor seleccione un instrumento de la planta.");
       return;
     }
+    if (!tenant?.id) {
+      alert("Sesión de empresa no activa.");
+      return;
+    }
     setIsSaving(true);
     try {
       const inst = instruments.find(i => i.id === newActivityForm.instrumentId);
       const actPayload = {
-        tenantId: tenant?.id || 'sandboxdemo',
+        tenantId: tenant.id,
         instrumentId: newActivityForm.instrumentId,
         instrumentNombre: inst?.nombre || 'Instrumento',
         codigoMJM: inst?.codigo || inst?.codigoMJM || '',

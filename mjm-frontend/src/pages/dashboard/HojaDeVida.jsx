@@ -806,7 +806,8 @@ export default function HojaDeVida() {
           inst={inst}
           onClose={() => setIsEditModalOpen(false)}
           onSave={async (updatedData) => {
-            const activeTenantId = tenant?.id || 'sandboxdemo';
+            if (!tenant?.id) throw new Error('Sesión de empresa no activa.');
+            const activeTenantId = tenant.id;
             await updateInstrument(activeTenantId, inst.id, updatedData);
             setInst(prev => ({ ...prev, ...updatedData }));
             setIsEditModalOpen(false);

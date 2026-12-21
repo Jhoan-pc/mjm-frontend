@@ -5,7 +5,7 @@
 
 export const ERP_MODULE_GUIDES = {
   gerencia: {
-    roleTitle: 'M0 · Buzón Único de Gerencia',
+    roleTitle: 'Buzón de Gerencia y Aprobaciones',
     purpose: 'Centraliza alertas del Watchdog, aprobaciones pendientes de margen, liberaciones de OS y excepciones críticas.',
     steps: [
       { title: '1. Revisar Severidad Alta', instruction: 'Atiende primero OS vencidas, pendientes de liberación y pagos anticipados a proveedores.', tip: 'Cada tarjeta lleva directo a la OS o cotización.' },
@@ -19,7 +19,7 @@ export const ERP_MODULE_GUIDES = {
     sla: 'Respuesta máxima 24h en reclamaciones EX-04 y liberaciones.',
   },
   comercial: {
-    roleTitle: 'M1 · CRM, Prospectos & Usuarios Internos',
+    roleTitle: 'Comercial, Clientes & Colaboradores',
     purpose: 'Gestiona oportunidades desde captación hasta aceptación formal con perfil fiscal DIAN completo y control de accesos internos.',
     steps: [
       { title: '1. Captar y Calificar', instruction: 'Registra el lead con WhatsApp E.164 (+57...) y califícalo antes de cotizar.', tip: 'Tanto mjm_admin como mjm_gerente pueden calificar.' },
@@ -33,7 +33,7 @@ export const ERP_MODULE_GUIDES = {
     sla: 'Seguimiento comercial cada <= 48h en ofertas enviadas.',
   },
   cotizador: {
-    roleTitle: 'M2 · Costeo Pre-Oferta & Cotizador Versionado',
+    roleTitle: 'Costeo y Cotizador Versionado',
     purpose: 'Calcula costos reales con financiamiento por plazo, evalúa el semáforo de margen y versiona ofertas sin duplicar consecutivos.',
     steps: [
       { title: '1. Hoja de Costeo (Capa 1)', instruction: 'Ingresa costos directos, gastos asociados, indirectos y plazo de pago.', tip: 'El cliente nunca ve esta hoja ni en PDF ni en /oferta/:token.' },
@@ -47,7 +47,7 @@ export const ERP_MODULE_GUIDES = {
     sla: 'Validez contada desde fechaEnvio; alerta automática a <= 3 días de vencer.',
   },
   ordenes: {
-    roleTitle: 'M3 · Órdenes de Servicio & Excepciones',
+    roleTitle: 'Órdenes de Servicio & Novedades',
     purpose: 'Orquesta el ciclo completo de la OS desde apertura hasta entrega, controlando descargo, competencias y excepciones.',
     steps: [
       { title: '1. Programación y Descargo', instruction: 'Asigna responsable y fecha compromiso; mantenimiento exige descargo firmado.', tip: 'Si no hubo cotización previa, legaliza OC antes de liberar.' },
@@ -61,7 +61,7 @@ export const ERP_MODULE_GUIDES = {
     sla: 'Cumplimiento de fechaCompromiso descontando horasPausadasSLA.',
   },
   laboratorio: {
-    roleTitle: 'M4 & M4.1 · Laboratorio, Logística & Inventario Dual',
+    roleTitle: 'Laboratorio, Logística & Inventario',
     purpose: 'Controla ejecución técnica, temperatura/humedad, patrones propios y remisiones físicas separando inventario propio de equipos en custodia.',
     steps: [
       { title: '1. Ingreso & Salida Física', instruction: 'Usa búsqueda multi-concepto (serial, código, OS) y registra fotos obligatorias.', tip: 'Verifica checklist de accesorios ida y vuelta.' },
@@ -75,7 +75,7 @@ export const ERP_MODULE_GUIDES = {
     sla: 'Retorno de subcontratación y muestras demo vigilado por Watchdog.',
   },
   liberacion: {
-    roleTitle: 'M5 · Liberación Técnica & Puente SaaS',
+    roleTitle: 'Liberación Técnica & Publicación',
     purpose: 'Firma digitalmente la liberación final de la OS, valida patrones vigentes y sincroniza certificados hacia el Shadow Tenant del cliente.',
     steps: [
       { title: '1. Validar Equipos y Patrones', instruction: 'Confirma todos los equipos terminados y patrones propios vigentes.', tip: 'Si ejecutaste y liberas tú mismo, queda trazado autorrevisadoDiferido.' },
@@ -89,7 +89,7 @@ export const ERP_MODULE_GUIDES = {
     sla: 'Sincronización inmediata a Fase 1 al liberar (si no hay retención por pago).',
   },
   tesoreria: {
-    roleTitle: 'M7 & M7.2 · Tesorería, Margen Real & Lotes Siigo',
+    roleTitle: 'Tesorería, Cartera & Exportación Siigo',
     purpose: 'Concilia cartera, registra gastos reales y Notas Crédito ex-IVA, y exporta lotes planos idempotentes para Siigo Nube.',
     steps: [
       { title: '1. Cartera y Pagos', instruction: 'Registra recaudos sobre facturas proyectadas y vigila pagos anticipados EX-02.', tip: 'El saldo pendiente actualiza el candado contra entrega.' },
@@ -103,7 +103,7 @@ export const ERP_MODULE_GUIDES = {
     sla: 'Corte semanal sin facturas duplicadas ni cartera oculta.',
   },
   catalogo: {
-    roleTitle: 'M2.0 · Catálogo Maestro de Servicios & Precios IPC',
+    roleTitle: 'Catálogo de Servicios & Tarifas IPC',
     purpose: 'Administra servicios Padre e Hijo en 8 líneas de negocio, herencia de tarifas y reajuste anual por IPC respetando tarifas congeladas.',
     steps: [
       { title: '1. Estructura Padre → Hijo', instruction: 'Define primero el servicio Padre y luego los Hijos por magnitud/rango.', tip: 'Puedes fijar precio por desviación porcentual o tarifa fija.' },
@@ -116,7 +116,7 @@ export const ERP_MODULE_GUIDES = {
     sla: 'Actualización de tarifas vigente antes de emitir nuevas cotizaciones.',
   },
   proyectos: {
-    roleTitle: 'M6 · Proyectos por Hitos & Planes de Aseguramiento',
+    roleTitle: 'Proyectos por Hitos & Entregables',
     purpose: 'Controla contratos por hitos de asesoría, capacitación o software SaaS con entregables aprobados y facturación parcial.',
     steps: [
       { title: '1. Definir Hitos', instruction: 'Desglosa el proyecto en hitos con porcentaje y fecha compromiso.', tip: 'Cada hito aprobado por cliente habilita facturación en M7.2.' },
@@ -129,7 +129,7 @@ export const ERP_MODULE_GUIDES = {
     sla: 'Seguimiento semanal por fecha de hito.',
   },
   gastos: {
-    roleTitle: 'M7.1 · Gastos de Campo & Viáticos',
+    roleTitle: 'Gastos de Campo & Viáticos',
     purpose: 'Permite registrar viáticos, insumos y gastos operativos con soporte fotográfico obligatorio y aprobación según umbral.',
     steps: [
       { title: '1. Registrar Soporte', instruction: 'Sube foto o PDF del recibo e indica la OS asociada si aplica.', tip: 'Todo gasto con osId impacta el Margen Real en M7.' },
@@ -142,7 +142,7 @@ export const ERP_MODULE_GUIDES = {
     sla: 'Legalización de gastos dentro de la semana de ejecución.',
   },
   indicadores: {
-    roleTitle: 'M9 · Tablero de Dirección, KPIs & SGC',
+    roleTitle: 'Indicadores de Dirección & SGC',
     purpose: 'Consolida los 5 KPIs del manual, Margen Real vs. Estimado, Cycle Time P90, Listado Maestro SGC y Modo Reunión L/V.',
     steps: [
       { title: '1. Lectura de Salud Operativa', instruction: 'Revisa OS atrasadas, cartera vencida, conversión y tasa de reproceso EX-04.', tip: 'El Cycle Time P90 descuenta horas pausadas por excepción.' },
@@ -155,7 +155,7 @@ export const ERP_MODULE_GUIDES = {
     sla: 'Revisión semanal cada lunes y viernes.',
   },
   'cronograma-global': {
-    roleTitle: 'M8 · Cronograma Global & Postventa Aniversario',
+    roleTitle: 'Cronograma Global & Renovaciones',
     purpose: 'Visualiza vencimientos de calibraciones, mantenimientos y planes de aseguramiento con renovación automática a 30 días.',
     steps: [
       { title: '1. Monitorear Vencimientos', instruction: 'Filtra por ventana de 30, 60 o 90 días y cliente Shadow o SaaS.', tip: 'El job diario crea oportunidades de postventa automáticamente.' },
@@ -168,7 +168,7 @@ export const ERP_MODULE_GUIDES = {
     sla: 'Aviso automático diario a las 06:00 COT (30 días antes).',
   },
   'simulador-aseguramiento': {
-    roleTitle: 'M9.2 · Simulador Comercial de Ahorro 5 Años',
+    roleTitle: 'Simulador Comercial de Ahorro 5 Años',
     purpose: 'Proyecta escenarios Actual vs. Optimizado vs. Acuerdo MJM combinando rutinas 5 años y correctivos RCR sin alterar el inventario.',
     steps: [
       { title: '1. Seleccionar Inventario', instruction: 'Carga el inventario del cliente Shadow o SaaS y ajusta las 4 palancas.', tip: 'Opera sobre clones profundos sin modificar Fase 1.' },

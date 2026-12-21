@@ -210,6 +210,26 @@ export const useAuthStore = create((set, get) => ({
     }
   },
 
+  // 🔀 Recargar listado de Shadow Tenants (clientes gestionados por MJM)
+  loadShadowTenants: async () => {
+    const { user, isSuperAdmin } = get();
+    const puedeListar =
+      isSuperAdmin ||
+      (user?.tenantId === MJM_INTERNAL_TENANT_ID && ['mjm_gerente', 'mjm_admin'].includes(user?.rol));
+    if (!puedeListar) return [];
+    try {
+      const snap = await getDocs(collection(db, 'tenants'));
+      const list = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((t) => t.estadoSuscripcion === 'gestion_interna_mjm');
+      set({ shadowTenants: list });
+      return list;
+    } catch (err) {
+      console.warn('Error recargando Shadow Tenants:', err?.message || err);
+      return [];
+    }
+  },
+
   // 🔀 Conmutador restringido de Shadow Tenants para mjm_gerente / mjm_admin
   switchShadowTenant: async (targetTenantId) => {
     const { user, isSuperAdmin, shadowTenants, switchTenant } = get();

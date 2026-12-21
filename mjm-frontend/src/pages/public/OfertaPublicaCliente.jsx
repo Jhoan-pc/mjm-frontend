@@ -3,6 +3,15 @@ import { useParams } from 'react-router-dom';
 import { FileCheck2, Printer, Upload, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { fetchPublicOfferRemote, uploadPublicQuoteAcceptanceRemote } from '../../services/erpService';
 
+const PAGO_LABELS = {
+  anticipado: 'Anticipado',
+  contado: 'Contado',
+  contra_entrega: 'Contra entrega',
+  credito_30: 'Crédito 30 días',
+  credito_60: 'Crédito 60 días',
+  hitos: 'Por hitos',
+};
+
 export default function OfertaPublicaCliente() {
   const { token } = useParams();
   const [loading, setLoading] = useState(true);
@@ -92,7 +101,7 @@ export default function OfertaPublicaCliente() {
             <p className="text-xs font-bold uppercase text-[#f7931b]">Asesorías Integrales MJM S.A.S. · NIT 901.428.256-5</p>
             <p className="text-[11px] text-slate-500">proyectos@asesoriasmjm.com · Tel. (601) 2217890 - (57) 3159253952 · Bogotá - Colombia</p>
             <h1 className="text-xl font-extrabold text-[#234c74]">Oferta Comercial {oferta.consecutivo} (v{oferta.versionActual})</h1>
-            <p className="text-xs text-slate-500">Cliente: {oferta.clienteNombre} · Validez: {oferta.validezDias} días · Pago: {oferta.condicionesPago}</p>
+            <p className="text-xs text-slate-500">Cliente: {oferta.clienteNombre} · Validez: {oferta.validezDias} días · Pago: {PAGO_LABELS[oferta.condicionesPago] || oferta.condicionesPago}</p>
           </div>
           <button
             type="button"
@@ -157,7 +166,7 @@ export default function OfertaPublicaCliente() {
                 </div>
                 <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#234c74] text-white text-xs font-bold cursor-pointer">
                   <Upload className="w-4 h-4" /> {uploading ? 'Subiendo...' : 'Subir OC o Aceptación (PDF/Imagen <= 7MB)'}
-                  <input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={handleFileChange} className="hidden" disabled={uploading} />
+                  <input type="file" accept="application/pdf,image/jpeg,image/png" onChange={handleFileChange} className="hidden" disabled={uploading} />
                 </label>
               </>
             )}

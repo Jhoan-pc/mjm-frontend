@@ -10,14 +10,25 @@ import {
   CheckCircle2,
   AlertTriangle,
   Sparkles,
+  TrendingUp,
+  Briefcase,
+  ShieldCheck,
 } from 'lucide-react';
 import { collection, getDocs, query, where } from 'firebase/firestore';
 import { db } from '../../../config/firebase';
 import { useAuthStore } from '../../../store/authStore';
 import { useErpBootstrap, normalizeSearchText } from '../../../hooks/useErpBootstrap';
-import ModuleProcessGuide from '../../../components/erp/ModuleProcessGuide';
-import ProcessTooltip from '../../../components/erp/ProcessTooltip';
-import { ERP_MODULE_GUIDES, ERP_TOOLTIPS } from '../../../utils/erpGuides';
+import {
+  ErpActionModal,
+  ErpDataTable,
+  ErpDrawer,
+  ErpField,
+  ErpPageHeader,
+  ErpStatCard,
+  ErpStatusBadge,
+  ProcessTooltip,
+} from '../../../components/erp';
+import { ERP_TOOLTIPS } from '../../../utils/erpGuides';
 import { calculateDianDV, cleanTaxId, normalizeWhatsappE164 } from '../../../utils/erpCore';
 import {
   activateShadowTenantToSaas,
@@ -29,16 +40,24 @@ import {
   transitionOportunidadRemote,
 } from '../../../services/erpService';
 
-const LINEAS = [
-  'calibracion',
-  'verificacion',
-  'mantenimiento',
-  'asesoria_consultoria',
-  'planes_aseguramiento',
-  'capacitacion',
-  'software_saas',
-  'suministros_industriales',
-];
+const LINEAS_LABELS = {
+  calibracion: 'Calibración',
+  verificacion: 'Verificación',
+  mantenimiento: 'Mantenimiento',
+  asesoria_consultoria: 'Asesoría y Consultoría',
+  planes_aseguramiento: 'Planes de Aseguramiento',
+  capacitacion: 'Capacitación',
+  software_saas: 'Software SaaS',
+  suministros_industriales: 'Suministros Industriales',
+};
+
+const ORIGEN_LABELS = {
+  correo: 'Correo',
+  whatsapp: 'WhatsApp',
+  llamada: 'Llamada',
+  chatbot: 'Chatbot web',
+  aniversario_postventa: 'Renovación anual',
+};
 
 const EMPTY_CLIENTE = {
   razonSocial: '',
@@ -65,6 +84,10 @@ export default function ErpComercial() {
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
 
+  const [opDrawerOpen, setOpDrawerOpen] = useState(false);
+  const [cliDrawerOpen, setCliDrawerOpen] = useState(false);
+  const [staffDrawerOpen, setStaffDrawerOpen] = useState(false);
+
   const [opForm, setOpForm] = useState({
     clienteId: '',
     lineaNegocio: 'calibracion',
@@ -86,16 +109,24 @@ export default function ErpComercial() {
     fechaExpiracionAcceso: '',
   });
 
+  const [lossModal, setLossModal] = useState({ open: false, op: null, motivo: '' });
+  const [revokeModal, setRevokeModal] = useState({ open: false, staff: null });
+
   const esGerenteOSuper = isSuperAdmin || user?.rol === 'mjm_gerente';
   const esMando = esGerenteOSuper || user?.rol === 'mjm_admin';
   const qNorm = normalizeSearchText(search);
+
+  const notify = (type, text) => {
+    setMsg({ type, text });
+    setTimeout(() => setMsg(null), 5000);
+  };
 
   const loadInternalStaff = async () => {
     try {
       const snap = await getDocs(query(collection(db, 'usuarios'), where('tenantId', '==', 'mjm-interno')));
       setStaffList(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
     } catch (err) {
-      notify('err', err?.message || 'No fue posible cargar la lista de colaboradores.');
+      notify('err', err?.message || 'No fue posible cargar colaboradores.');
     }
   };
 
@@ -103,28 +134,27 @@ export default function ErpComercial() {
     if (tab === 'accesos' && esMando) loadInternalStaff();
   }, [tab, esMando]);
 
-  const filteredOps = useMemo(() => {
-    return (oportunidades || []).filter((o) =>
-      !qNorm || normalizeSearchText(`${o.clienteNombre} ${o.lineaNegocio} ${o.estado} ${o.origen}`).includes(qNorm)
-    );
-  }, [oportunidades, qNorm]);
+  const filteredOps = useMemo(
+    () => (oportunidades || []).filter((o) => !qNorm || normalizeSearchText(`${o.clienteNombre} ${o.lineaNegocio} ${o.estado} ${o.origen}`).includes(qNorm)),
+    [oportunidades, qNorm]
+  );
 
-  const filteredClientes = useMemo(() => {
-    return (clientes || []).filter((c) =>
-      !qNorm || normalizeSearchText(`${c.razonSocial} ${c.nit} ${c.contactoPrincipal} ${c.ciudad}`).includes(qNorm)
-    );
-  }, [clientes, qNorm]);
+  const filteredClientes = useMemo(
+    () => (clientes || []).filter((c) => !qNorm || normalizeSearchText(`${c.razonSocial} ${c.nit} ${c.contactoPrincipal} ${c.ciudad}`).includes(qNorm)),
+    [clientes, qNorm]
+  );
+
+  const kpis = useMemo(() => {
+    const activas = (oportunidades || []).filter((o) => ['captada', 'calificada', 'cotizada'].includes(o.estado));
+    const pipeline = activas.reduce((acc, o) => acc + (Number(o.valorEstimadoCOP) || 0), 0);
+    const fiscalesOk = (clientes || []).filter((c) => c.perfilFiscalCompleto).length;
+    return { activas: activas.length, pipeline, fiscalesOk };
+  }, [oportunidades, clientes]);
 
   const nitCheck = useMemo(() => {
-    const clean = cleanTaxId(cliForm.nit);
-    const digits = clean.replace(/\D/g, '');
+    const digits = cleanTaxId(cliForm.nit).replace(/\D/g, '');
     return digits.length >= 6 ? calculateDianDV(digits.slice(0, 9)) : null;
   }, [cliForm.nit]);
-
-  const notify = (type, text) => {
-    setMsg({ type, text });
-    setTimeout(() => setMsg(null), 5000);
-  };
 
   const handleCreateOp = async (e) => {
     e.preventDefault();
@@ -134,7 +164,8 @@ export default function ErpComercial() {
     try {
       await createOportunidad({ ...opForm, clienteNombre: cli.razonSocial }, user.id);
       setOpForm({ ...opForm, valorEstimadoCOP: 0, notas: '' });
-      notify('ok', 'Oportunidad captada registrada.');
+      setOpDrawerOpen(false);
+      notify('ok', 'Oportunidad registrada.');
     } catch (err) {
       notify('err', err.message);
     } finally {
@@ -142,13 +173,7 @@ export default function ErpComercial() {
     }
   };
 
-  const handleTransitionOp = async (op, destino) => {
-    let payload = {};
-    if (destino === 'perdida') {
-      const motivo = window.prompt('Motivo de cierre como perdida:');
-      if (!motivo?.trim()) return;
-      payload.motivoCierrePerdida = motivo.trim();
-    }
+  const executeTransitionOp = async (op, destino, payload = {}) => {
     setBusy(true);
     try {
       await transitionOportunidadRemote({
@@ -160,6 +185,7 @@ export default function ErpComercial() {
         payload,
       });
       notify('ok', `Oportunidad actualizada a ${destino}.`);
+      setLossModal({ open: false, op: null, motivo: '' });
     } catch (err) {
       notify('err', err.message);
     } finally {
@@ -178,7 +204,8 @@ export default function ErpComercial() {
       await saveClienteErp(cliForm, editingClienteId);
       setCliForm(EMPTY_CLIENTE);
       setEditingClienteId(null);
-      notify('ok', 'Cliente ERP guardado.');
+      setCliDrawerOpen(false);
+      notify('ok', 'Cliente guardado.');
     } catch (err) {
       notify('err', err.message);
     } finally {
@@ -193,7 +220,7 @@ export default function ErpComercial() {
       await createShadowTenantRemote(shadowForm);
       setShadowForm({ slug: '', nombreEmpresa: '', nit: '' });
       await loadShadowTenants?.();
-      notify('ok', 'Shadow Tenant creado en gestión interna.');
+      notify('ok', 'Espacio de cliente creado.');
     } catch (err) {
       notify('err', err.message);
     } finally {
@@ -214,14 +241,12 @@ export default function ErpComercial() {
         tenantId: 'mjm-interno',
         activo: true,
         fechaExpiracionAcceso: Number.isFinite(expMs) ? expMs : null,
-        competenciasMagnitudes: staffForm.competenciasMagnitudes
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean),
+        competenciasMagnitudes: staffForm.competenciasMagnitudes.split(',').map((s) => s.trim()).filter(Boolean),
       });
       setStaffForm({ nombre: '', email: '', password: '', rol: 'mjm_asistente', competenciasMagnitudes: '', fechaExpiracionAcceso: '' });
+      setStaffDrawerOpen(false);
       await loadInternalStaff();
-      notify('ok', 'Colaborador aprovisionado con Custom Claims.');
+      notify('ok', 'Colaborador aprovisionado.');
     } catch (err) {
       notify('err', err.message);
     } finally {
@@ -229,63 +254,77 @@ export default function ErpComercial() {
     }
   };
 
-  const handleRevokeStaff = async (uid) => {
-    if (!window.confirm('¿Revocar acceso e invalidar sesión activa de este usuario?')) return;
+  const confirmRevokeStaff = async () => {
+    if (!revokeModal.staff) return;
     setBusy(true);
     try {
-      await revokeUserSessionRemote(uid);
+      await revokeUserSessionRemote(revokeModal.staff.id);
       await loadInternalStaff();
-      notify('ok', 'Sesión y acceso revocados.');
+      notify('ok', 'Acceso revocado.');
+      setRevokeModal({ open: false, staff: null });
     } catch (err) {
       notify('err', err.message);
     } finally {
       setBusy(false);
     }
   };
+
+  const primaryAction =
+    tab === 'oportunidades' ? (
+      <button onClick={() => setOpDrawerOpen(true)} className="h-9 px-3.5 rounded-lg bg-[#234c74] hover:bg-[#1b3c5d] text-white text-xs font-semibold flex items-center gap-1.5">
+        <Plus className="w-3.5 h-3.5" /> Nueva Oportunidad
+      </button>
+    ) : tab === 'clientes' ? (
+      <button onClick={() => { setEditingClienteId(null); setCliForm(EMPTY_CLIENTE); setCliDrawerOpen(true); }} className="h-9 px-3.5 rounded-lg bg-[#234c74] hover:bg-[#1b3c5d] text-white text-xs font-semibold flex items-center gap-1.5">
+        <Plus className="w-3.5 h-3.5" /> Nuevo Cliente
+      </button>
+    ) : (
+      <button onClick={() => setStaffDrawerOpen(true)} className="h-9 px-3.5 rounded-lg bg-[#234c74] hover:bg-[#1b3c5d] text-white text-xs font-semibold flex items-center gap-1.5">
+        <Plus className="w-3.5 h-3.5" /> Nuevo Colaborador
+      </button>
+    );
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#234c74]/10 text-[#234c74] dark:text-[#f7931b] flex items-center justify-center">
-            <Users className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-extrabold text-slate-900 dark:text-white">M1 · Comercial, Clientes & Accesos</h1>
-              <ProcessTooltip {...ERP_TOOLTIPS.perfilFiscalDian} />
+      <ErpPageHeader
+        icon={Users}
+        title="Comercial & Clientes"
+        guideKey="comercial"
+        badge={<ProcessTooltip {...ERP_TOOLTIPS.perfilFiscalDian} />}
+        actions={(
+          <>
+            <div className="relative w-56">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar cliente, NIT..." className="input-precision w-full pl-8" />
             </div>
-            <p className="text-xs text-slate-500">Embudo comercial, perfil fiscal DIAN, Shadow Tenants y usuarios internos MJM.</p>
-          </div>
-        </div>
-        <div className="relative w-full sm:w-64">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar cliente, NIT, estado..."
-            className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-          />
-        </div>
+            {primaryAction}
+          </>
+        )}
+      />
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <ErpStatCard label="Oportunidades Activas" value={kpis.activas} icon={Briefcase} tone="navy" />
+        <ErpStatCard label="Pipeline Estimado" value={`$${kpis.pipeline.toLocaleString('es-CO')}`} icon={TrendingUp} tone="orange" />
+        <ErpStatCard label="Perfil Fiscal Completo" value={`${kpis.fiscalesOk} / ${clientes.length}`} icon={ShieldCheck} tone="emerald" />
       </div>
 
       {msg && (
-        <div className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 ${msg.type === 'ok' ? 'bg-emerald-500/10 text-emerald-600' : 'bg-rose-500/10 text-rose-600'}`}>
+        <div className={`px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 ${msg.type === 'ok' ? 'bg-emerald-500/10 text-emerald-600' : 'bg-rose-500/10 text-rose-600'}`}>
           {msg.type === 'ok' ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
           {msg.text}
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-1.5">
         {[
           { id: 'oportunidades', label: `Oportunidades (${oportunidades.length})` },
-          { id: 'clientes', label: `Clientes ERP (${clientes.length})` },
-          ...(esMando ? [{ id: 'accesos', label: 'Shadow Tenants & Staff MJM' }] : []),
+          { id: 'clientes', label: `Clientes (${clientes.length})` },
+          ...(esMando ? [{ id: 'accesos', label: 'Accesos & Equipo' }] : []),
         ].map((t) => (
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
-            className={`px-4 py-2 rounded-xl text-xs font-bold border transition-colors ${tab === t.id ? 'bg-[#234c74] text-white border-[#234c74]' : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800'}`}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${tab === t.id ? 'bg-[#234c74] text-white border-[#234c74]' : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300'}`}
           >
             {t.label}
           </button>
@@ -293,127 +332,84 @@ export default function ErpComercial() {
       </div>
 
       {tab === 'oportunidades' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <form onSubmit={handleCreateOp} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3 h-fit">
-            <h2 className="text-sm font-extrabold flex items-center gap-2"><Plus className="w-4 h-4 text-[#f7931b]" /> Nueva Oportunidad</h2>
-            <select value={opForm.clienteId} onChange={(e) => setOpForm({ ...opForm, clienteId: e.target.value })} className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" required>
-              <option value="">Seleccionar cliente ERP...</option>
-              {clientes.map((c) => <option key={c.id} value={c.id}>{c.razonSocial}</option>)}
-            </select>
-            <select value={opForm.lineaNegocio} onChange={(e) => setOpForm({ ...opForm, lineaNegocio: e.target.value })} className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent">
-              {LINEAS.map((l) => <option key={l} value={l}>{l}</option>)}
-            </select>
-            <div className="grid grid-cols-2 gap-2">
-              <select value={opForm.origen} onChange={(e) => setOpForm({ ...opForm, origen: e.target.value })} className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent">
-                {['correo', 'whatsapp', 'llamada', 'chatbot', 'aniversario_postventa'].map((o) => <option key={o} value={o}>{o}</option>)}
-              </select>
-              <input type="date" value={opForm.fechaProximaAccion} onChange={(e) => setOpForm({ ...opForm, fechaProximaAccion: e.target.value })} className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" />
-            </div>
-            <input type="number" min="0" value={opForm.valorEstimadoCOP} onChange={(e) => setOpForm({ ...opForm, valorEstimadoCOP: Number(e.target.value) })} placeholder="Valor estimado COP" className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" />
-            <button disabled={busy} className="w-full py-2 rounded-xl bg-[#234c74] text-white text-xs font-bold hover:opacity-95">Registrar Captación</button>
-          </form>
-
-          <div className="lg:col-span-2 space-y-2">
-            {filteredOps.map((op) => (
-              <div key={op.id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold">{op.clienteNombre}</span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#234c74]/10 text-[#234c74] dark:text-[#f7931b]">{op.estado}</span>
-                  </div>
-                  <p className="text-xs text-slate-500">{op.lineaNegocio} · Origen: {op.origen} · Próxima acción: {op.fechaProximaAccion} · ${Number(op.valorEstimadoCOP || 0).toLocaleString('es-CO')}</p>
+        <ErpDataTable
+          rows={filteredOps}
+          emptyIcon={Briefcase}
+          emptyTitle="Sin oportunidades registradas"
+          emptyDescription="Crea una nueva oportunidad para iniciar seguimiento comercial."
+          emptyAction={<button onClick={() => setOpDrawerOpen(true)} className="btn-precision-secondary">+ Nueva Oportunidad</button>}
+          columns={[
+            { key: 'clienteNombre', label: 'Cliente', render: (o) => <span className="font-semibold text-slate-900 dark:text-slate-100">{o.clienteNombre}</span> },
+            { key: 'lineaNegocio', label: 'Línea', render: (o) => LINEAS_LABELS[o.lineaNegocio] || o.lineaNegocio },
+            { key: 'origen', label: 'Origen', render: (o) => ORIGEN_LABELS[o.origen] || o.origen },
+            { key: 'estado', label: 'Estado', render: (o) => <ErpStatusBadge status={o.estado} /> },
+            { key: 'fechaProximaAccion', label: 'Próxima acción', render: (o) => <span className="font-data text-slate-500">{o.fechaProximaAccion || '—'}</span> },
+            { key: 'valorEstimadoCOP', label: 'Valor estimado', align: 'right', render: (o) => `$${Number(o.valorEstimadoCOP || 0).toLocaleString('es-CO')}` },
+            {
+              key: 'acciones',
+              label: '',
+              align: 'right',
+              render: (op) => esMando ? (
+                <div className="flex justify-end gap-1.5">
+                  {op.estado === 'captada' && (
+                    <button onClick={() => executeTransitionOp(op, 'calificada')} className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold inline-flex items-center gap-1">
+                      Calificar <ArrowRight className="w-3 h-3" />
+                    </button>
+                  )}
+                  {['captada', 'calificada', 'cotizada'].includes(op.estado) && (
+                    <button onClick={() => setLossModal({ open: true, op, motivo: '' })} className="px-2.5 py-1 rounded-md bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 text-[11px] font-semibold">
+                      Perdida
+                    </button>
+                  )}
                 </div>
-                {esMando && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {op.estado === 'captada' && (
-                      <button onClick={() => handleTransitionOp(op, 'calificada')} className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold flex items-center gap-1">
-                        Calificar <ArrowRight className="w-3 h-3" />
-                      </button>
-                    )}
-                    {['captada', 'calificada', 'cotizada'].includes(op.estado) && (
-                      <button onClick={() => handleTransitionOp(op, 'perdida')} className="px-2.5 py-1 rounded-lg bg-rose-600/10 text-rose-600 text-[11px] font-bold">
-                        Perdida
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            ))}
-            {filteredOps.length === 0 && <p className="text-xs text-slate-500 p-4">Sin oportunidades registradas.</p>}
-          </div>
-        </div>
+              ) : null,
+            },
+          ]}
+        />
       )}
 
       {tab === 'clientes' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <form onSubmit={handleSaveCliente} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-2.5 h-fit">
-            <h2 className="text-sm font-extrabold">{editingClienteId ? 'Editar Cliente ERP' : 'Nuevo Cliente ERP'}</h2>
-            <input value={cliForm.razonSocial} onChange={(e) => setCliForm({ ...cliForm, razonSocial: e.target.value })} placeholder="Razón Social *" className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" required />
-            <div className="grid grid-cols-2 gap-2">
-              <input value={cliForm.nit} onChange={(e) => setCliForm({ ...cliForm, nit: e.target.value })} placeholder="NIT (ej. 900123456-7)" className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" />
-              <div className="text-[11px] flex items-center text-slate-500 px-2">DV DIAN: {nitCheck ?? '—'}</div>
-            </div>
-            <input value={cliForm.contactoPrincipal} onChange={(e) => setCliForm({ ...cliForm, contactoPrincipal: e.target.value })} placeholder="Contacto principal" className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" />
-            <div className="grid grid-cols-2 gap-2">
-              <input value={cliForm.email} onChange={(e) => setCliForm({ ...cliForm, email: e.target.value })} placeholder="Email comercial" className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" />
-              <input value={cliForm.whatsappE164} onChange={(e) => setCliForm({ ...cliForm, whatsappE164: e.target.value })} placeholder="+573001234567" className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" />
-            </div>
-            <p className="text-[11px] font-bold text-[#234c74] dark:text-[#f7931b] pt-1">Perfil Fiscal DIAN (obligatorio para Siigo)</p>
-            <input value={cliForm.direccionFacturacion} onChange={(e) => setCliForm({ ...cliForm, direccionFacturacion: e.target.value })} placeholder="Dirección facturación" className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" />
-            <div className="grid grid-cols-2 gap-2">
-              <input value={cliForm.regimenTributario} onChange={(e) => setCliForm({ ...cliForm, regimenTributario: e.target.value })} placeholder="Régimen" className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" />
-              <input value={cliForm.responsabilidadFiscal} onChange={(e) => setCliForm({ ...cliForm, responsabilidadFiscal: e.target.value })} placeholder="Resp. (O-13)" className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" />
-            </div>
-            <input value={cliForm.correoFacturacion} onChange={(e) => setCliForm({ ...cliForm, correoFacturacion: e.target.value })} placeholder="Correo facturación DIAN" className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" />
-            <select value={cliForm.clientTenantId || ''} onChange={(e) => setCliForm({ ...cliForm, clientTenantId: e.target.value })} className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent">
-              <option value="">Sin Shadow Tenant vinculado</option>
-              {(shadowTenants || []).map((t) => <option key={t.id} value={t.id}>{t.nombre_empresa} ({t.id})</option>)}
-            </select>
-            <div className="flex gap-2">
-              <button disabled={busy} className="flex-1 py-2 rounded-xl bg-[#234c74] text-white text-xs font-bold">Guardar Cliente</button>
-              {editingClienteId && <button type="button" onClick={() => { setEditingClienteId(null); setCliForm(EMPTY_CLIENTE); }} className="px-3 py-2 rounded-xl border text-xs">Cancelar</button>}
-            </div>
-          </form>
-
-          <div className="lg:col-span-2 space-y-2">
-            {filteredClientes.map((c) => (
-              <div key={c.id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold">{c.razonSocial}</span>
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${c.perfilFiscalCompleto ? 'bg-emerald-500/10 text-emerald-600' : 'bg-amber-500/10 text-amber-600'}`}>
-                      {c.perfilFiscalCompleto ? 'Fiscal OK' : 'Fiscal Incompleto'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500">NIT: {c.nit || '—'} · {c.email || '—'} · {c.whatsappE164 || '—'} {c.clientTenantId ? `· Tenant: ${c.clientTenantId}` : ''}</p>
-                </div>
-                <button onClick={() => { setEditingClienteId(c.id); setCliForm({ ...EMPTY_CLIENTE, ...c }); }} className="px-3 py-1.5 rounded-lg border text-xs font-bold">Editar</button>
-              </div>
-            ))}
-          </div>
-        </div>
+        <ErpDataTable
+          rows={filteredClientes}
+          emptyIcon={Building2}
+          emptyTitle="Sin clientes registrados"
+          emptyDescription="Agrega tu primer cliente con su perfil fiscal DIAN."
+          emptyAction={<button onClick={() => { setEditingClienteId(null); setCliForm(EMPTY_CLIENTE); setCliDrawerOpen(true); }} className="btn-precision-secondary">+ Nuevo Cliente</button>}
+          columns={[
+            { key: 'razonSocial', label: 'Razón Social', render: (c) => <span className="font-semibold text-slate-900 dark:text-slate-100">{c.razonSocial}</span> },
+            { key: 'nit', label: 'NIT', render: (c) => <span className="font-data">{c.nit || '—'}</span> },
+            { key: 'contactoPrincipal', label: 'Contacto', render: (c) => c.contactoPrincipal || '—' },
+            { key: 'telefono', label: 'WhatsApp', render: (c) => <span className="font-data text-slate-500">{c.whatsappE164 || '—'}</span> },
+            { key: 'fiscal', label: 'Perfil Fiscal', render: (c) => <ErpStatusBadge status={c.perfilFiscalCompleto ? 'activo' : 'pendiente'} labelOverride={c.perfilFiscalCompleto ? 'Completo' : 'Incompleto'} /> },
+            {
+              key: 'acciones',
+              label: '',
+              align: 'right',
+              render: (c) => (
+                <button onClick={() => { setEditingClienteId(c.id); setCliForm({ ...EMPTY_CLIENTE, ...c }); setCliDrawerOpen(true); }} className="btn-precision-secondary h-7 px-2.5 text-[11px]">
+                  Editar
+                </button>
+              ),
+            },
+          ]}
+        />
       )}
 
       {tab === 'accesos' && esMando && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-4">
-            <h2 className="text-sm font-extrabold flex items-center gap-2"><Building2 className="w-4 h-4 text-[#f7931b]" /> Shadow Tenants (`gestion_interna_mjm`)</h2>
+          <div className="bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
+            <h2 className="font-space text-sm font-bold flex items-center gap-2"><Building2 className="w-4 h-4 text-[#f7931b]" /> Empresas en Gestión Interna</h2>
             <form onSubmit={handleCreateShadow} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <input value={shadowForm.slug} onChange={(e) => setShadowForm({ ...shadowForm, slug: e.target.value })} placeholder="slug-empresa" className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" required />
-              <input value={shadowForm.nombreEmpresa} onChange={(e) => setShadowForm({ ...shadowForm, nombreEmpresa: e.target.value })} placeholder="Nombre empresa" className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" required />
-              <button disabled={busy} className="px-3 py-2 rounded-xl bg-[#234c74] text-white text-xs font-bold">Crear Shadow</button>
+              <input value={shadowForm.slug} onChange={(e) => setShadowForm({ ...shadowForm, slug: e.target.value })} placeholder="slug-empresa" className="input-precision" required />
+              <input value={shadowForm.nombreEmpresa} onChange={(e) => setShadowForm({ ...shadowForm, nombreEmpresa: e.target.value })} placeholder="Nombre empresa" className="input-precision" required />
+              <button disabled={busy} className="h-9 px-3 rounded-lg bg-[#234c74] text-white text-xs font-semibold">Crear Espacio</button>
             </form>
-            <div className="space-y-2">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {(shadowTenants || []).map((t) => (
-                <div key={t.id} className="flex items-center justify-between p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
-                  <div>
-                    <span className="font-bold">{t.nombre_empresa}</span> <span className="text-slate-400">({t.id})</span>
-                  </div>
+                <div key={t.id} className="flex items-center justify-between py-2.5 text-xs">
+                  <div><span className="font-semibold">{t.nombre_empresa}</span> <span className="text-slate-400">({t.id})</span></div>
                   {esGerenteOSuper && (
-                    <button
-                      onClick={() => activateShadowTenantToSaas(t.id).then(() => loadShadowTenants?.())}
-                      className="px-2.5 py-1 rounded-lg bg-[#f7931b]/15 text-[#f7931b] font-bold flex items-center gap-1"
-                    >
+                    <button onClick={() => activateShadowTenantToSaas(t.id).then(() => loadShadowTenants?.()).catch((err) => notify('err', err.message))} className="px-2.5 py-1 rounded-md bg-[#f7931b]/15 text-[#f7931b] font-semibold flex items-center gap-1">
                       <Sparkles className="w-3 h-3" /> Activar SaaS
                     </button>
                   )}
@@ -422,40 +418,157 @@ export default function ErpComercial() {
             </div>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-4">
-            <h2 className="text-sm font-extrabold flex items-center gap-2"><UserCheck className="w-4 h-4 text-[#234c74]" /> Staff Interno (`mjm-interno`)</h2>
-            <form onSubmit={handleProvisionStaff} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input value={staffForm.nombre} onChange={(e) => setStaffForm({ ...staffForm, nombre: e.target.value })} placeholder="Nombre completo" className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" required />
-              <input type="email" value={staffForm.email} onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })} placeholder="Correo MJM" className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" required />
-              <input type="password" value={staffForm.password} onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })} placeholder="Contraseña (>=6)" className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" required />
-              <select value={staffForm.rol} onChange={(e) => setStaffForm({ ...staffForm, rol: e.target.value })} className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent">
-                {esGerenteOSuper && <option value="mjm_admin">mjm_admin</option>}
-                <option value="mjm_asistente">mjm_asistente</option>
-                <option value="mjm_apoyo">mjm_apoyo</option>
-                <option value="mjm_contadora">mjm_contadora</option>
-              </select>
-              <input value={staffForm.competenciasMagnitudes} onChange={(e) => setStaffForm({ ...staffForm, competenciasMagnitudes: e.target.value })} placeholder="Competencias (Masa, Presión)" className="px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" />
-              <button disabled={busy} className="px-3 py-2 rounded-xl bg-[#234c74] text-white text-xs font-bold">Aprovisionar</button>
-            </form>
-            <div className="space-y-1.5">
-              {staffList.map((u) => (
-                <div key={u.id} className="flex items-center justify-between p-2 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
-                  <div>
-                    <span className="font-bold">{u.nombre}</span> · <span className="text-slate-500">{u.rol}</span> · <span className={u.activo !== false ? 'text-emerald-600' : 'text-rose-500'}>{u.activo !== false ? 'Activo' : 'Revocado'}</span>
+          <div className="bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
+            <h2 className="font-space text-sm font-bold flex items-center gap-2"><UserCheck className="w-4 h-4 text-[#234c74]" /> Colaboradores Internos</h2>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {staffList.map((u) => {
+                const canRevoke =
+                  u.id !== user.id &&
+                  u.activo !== false &&
+                  (esGerenteOSuper || ['mjm_asistente', 'mjm_apoyo', 'mjm_contadora'].includes(u.rol));
+                return (
+                  <div key={u.id} className="flex items-center justify-between py-2.5 text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold">{u.nombre}</span>
+                      <span className="text-slate-500">{u.rol?.replace('mjm_', '')}</span>
+                      <ErpStatusBadge status={u.activo !== false ? 'activo' : 'inactivo'} labelOverride={u.activo !== false ? 'Activo' : 'Revocado'} />
+                    </div>
+                    {canRevoke && (
+                      <button onClick={() => setRevokeModal({ open: true, staff: u })} className="px-2 py-1 rounded-md bg-rose-500/10 text-rose-600 font-semibold flex items-center gap-1">
+                        <UserX className="w-3 h-3" /> Revocar
+                      </button>
+                    )}
                   </div>
-                  {u.id !== user.id && u.activo !== false && (
-                    <button onClick={() => handleRevokeStaff(u.id)} className="px-2 py-1 rounded-lg bg-rose-500/10 text-rose-600 font-bold flex items-center gap-1">
-                      <UserX className="w-3 h-3" /> Revocar
-                    </button>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
       )}
 
-      <ModuleProcessGuide guide={ERP_MODULE_GUIDES.comercial} />
+      <ErpDrawer open={opDrawerOpen} onClose={() => setOpDrawerOpen(false)} title="Nueva Oportunidad" subtitle="Registra un requerimiento comercial para seguimiento">
+        <form id="op-form" onSubmit={handleCreateOp} className="space-y-3">
+          <ErpField label="Cliente" required>
+            <select value={opForm.clienteId} onChange={(e) => setOpForm({ ...opForm, clienteId: e.target.value })} className="input-precision w-full" required>
+              <option value="">Seleccionar cliente...</option>
+              {clientes.map((c) => <option key={c.id} value={c.id}>{c.razonSocial}</option>)}
+            </select>
+          </ErpField>
+          <ErpField label="Línea de Negocio">
+            <select value={opForm.lineaNegocio} onChange={(e) => setOpForm({ ...opForm, lineaNegocio: e.target.value })} className="input-precision w-full">
+              {Object.entries(LINEAS_LABELS).map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
+            </select>
+          </ErpField>
+          <div className="grid grid-cols-2 gap-2">
+            <ErpField label="Canal de origen">
+              <select value={opForm.origen} onChange={(e) => setOpForm({ ...opForm, origen: e.target.value })} className="input-precision w-full">
+                {Object.entries(ORIGEN_LABELS).map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
+              </select>
+            </ErpField>
+            <ErpField label="Próxima acción">
+              <input type="date" value={opForm.fechaProximaAccion} onChange={(e) => setOpForm({ ...opForm, fechaProximaAccion: e.target.value })} className="input-precision w-full" />
+            </ErpField>
+          </div>
+          <ErpField label="Valor estimado (COP)">
+            <input type="number" min="0" value={opForm.valorEstimadoCOP} onChange={(e) => setOpForm({ ...opForm, valorEstimadoCOP: Number(e.target.value) })} className="input-precision w-full font-data" />
+          </ErpField>
+          <button disabled={busy} className="w-full h-9 rounded-lg bg-[#234c74] hover:bg-[#1b3c5d] text-white text-xs font-semibold">Guardar Oportunidad</button>
+        </form>
+      </ErpDrawer>
+
+      <ErpDrawer open={cliDrawerOpen} onClose={() => setCliDrawerOpen(false)} title={editingClienteId ? 'Editar Cliente' : 'Nuevo Cliente'} subtitle="Datos comerciales y perfil fiscal DIAN">
+        <form onSubmit={handleSaveCliente} className="space-y-3">
+          <ErpField label="Razón Social" required>
+            <input value={cliForm.razonSocial} onChange={(e) => setCliForm({ ...cliForm, razonSocial: e.target.value })} className="input-precision w-full" required />
+          </ErpField>
+          <div className="grid grid-cols-2 gap-2">
+            <ErpField label="NIT" hint={`DV calculado: ${nitCheck ?? '—'}`}>
+              <input value={cliForm.nit} onChange={(e) => setCliForm({ ...cliForm, nit: e.target.value })} placeholder="900123456-7" className="input-precision w-full font-data" />
+            </ErpField>
+            <ErpField label="Contacto Principal">
+              <input value={cliForm.contactoPrincipal} onChange={(e) => setCliForm({ ...cliForm, contactoPrincipal: e.target.value })} className="input-precision w-full" />
+            </ErpField>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <ErpField label="Correo comercial">
+              <input value={cliForm.email} onChange={(e) => setCliForm({ ...cliForm, email: e.target.value })} className="input-precision w-full" />
+            </ErpField>
+            <ErpField label="WhatsApp">
+              <input value={cliForm.whatsappE164} onChange={(e) => setCliForm({ ...cliForm, whatsappE164: e.target.value })} placeholder="+573001234567" className="input-precision w-full font-data" />
+            </ErpField>
+          </div>
+          <ErpField label="Dirección de Facturación">
+            <input value={cliForm.direccionFacturacion} onChange={(e) => setCliForm({ ...cliForm, direccionFacturacion: e.target.value })} className="input-precision w-full" />
+          </ErpField>
+          <div className="grid grid-cols-2 gap-2">
+            <ErpField label="Régimen Tributario">
+              <input value={cliForm.regimenTributario} onChange={(e) => setCliForm({ ...cliForm, regimenTributario: e.target.value })} className="input-precision w-full" />
+            </ErpField>
+            <ErpField label="Responsabilidad Fiscal">
+              <input value={cliForm.responsabilidadFiscal} onChange={(e) => setCliForm({ ...cliForm, responsabilidadFiscal: e.target.value })} className="input-precision w-full" />
+            </ErpField>
+          </div>
+          <ErpField label="Correo Facturación DIAN">
+            <input value={cliForm.correoFacturacion} onChange={(e) => setCliForm({ ...cliForm, correoFacturacion: e.target.value })} className="input-precision w-full" />
+          </ErpField>
+          <ErpField label="Espacio de Cliente Vinculado">
+            <select value={cliForm.clientTenantId || ''} onChange={(e) => setCliForm({ ...cliForm, clientTenantId: e.target.value })} className="input-precision w-full">
+              <option value="">Sin vinculación</option>
+              {(shadowTenants || []).map((t) => <option key={t.id} value={t.id}>{t.nombre_empresa}</option>)}
+            </select>
+          </ErpField>
+          <button disabled={busy} className="w-full h-9 rounded-lg bg-[#234c74] hover:bg-[#1b3c5d] text-white text-xs font-semibold">Guardar Cliente</button>
+        </form>
+      </ErpDrawer>
+
+      <ErpDrawer open={staffDrawerOpen} onClose={() => setStaffDrawerOpen(false)} title="Nuevo Colaborador" subtitle="Aprovisiona un usuario interno con permisos por rol">
+        <form onSubmit={handleProvisionStaff} className="space-y-3">
+          <ErpField label="Nombre completo" required><input value={staffForm.nombre} onChange={(e) => setStaffForm({ ...staffForm, nombre: e.target.value })} className="input-precision w-full" required /></ErpField>
+          <ErpField label="Correo" required><input type="email" value={staffForm.email} onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })} className="input-precision w-full" required /></ErpField>
+          <ErpField label="Contraseña inicial" required><input type="password" value={staffForm.password} onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })} className="input-precision w-full" required /></ErpField>
+          <ErpField label="Rol">
+            <select value={staffForm.rol} onChange={(e) => setStaffForm({ ...staffForm, rol: e.target.value })} className="input-precision w-full">
+              {esGerenteOSuper && <option value="mjm_admin">Administrador</option>}
+              <option value="mjm_asistente">Asistente</option>
+              <option value="mjm_apoyo">Apoyo Técnico</option>
+              <option value="mjm_contadora">Contadora</option>
+            </select>
+          </ErpField>
+          <ErpField label="Competencias (opcional)"><input value={staffForm.competenciasMagnitudes} onChange={(e) => setStaffForm({ ...staffForm, competenciasMagnitudes: e.target.value })} placeholder="Masa, Presión" className="input-precision w-full" /></ErpField>
+          <button disabled={busy} className="w-full h-9 rounded-lg bg-[#234c74] text-white text-xs font-semibold">Aprovisionar</button>
+        </form>
+      </ErpDrawer>
+
+      <ErpActionModal
+        open={lossModal.open}
+        title="Cerrar Oportunidad como Perdida"
+        subtitle={lossModal.op ? `Cliente: ${lossModal.op.clienteNombre}` : ''}
+        confirmLabel="Confirmar Cierre"
+        tone="danger"
+        busy={busy}
+        onClose={() => setLossModal({ open: false, op: null, motivo: '' })}
+        onConfirm={() => {
+          if (!lossModal.motivo.trim()) return notify('err', 'Debes indicar el motivo.');
+          executeTransitionOp(lossModal.op, 'perdida', { motivoCierrePerdida: lossModal.motivo.trim() });
+        }}
+      >
+        <ErpField label="Motivo de cierre" required>
+          <textarea rows={3} value={lossModal.motivo} onChange={(e) => setLossModal((prev) => ({ ...prev, motivo: e.target.value }))} className="input-precision w-full h-auto py-2" />
+        </ErpField>
+      </ErpActionModal>
+
+      <ErpActionModal
+        open={revokeModal.open}
+        title="Revocar Acceso"
+        subtitle={revokeModal.staff ? `${revokeModal.staff.nombre}` : ''}
+        confirmLabel="Revocar Sesión"
+        tone="danger"
+        busy={busy}
+        onClose={() => setRevokeModal({ open: false, staff: null })}
+        onConfirm={confirmRevokeStaff}
+      >
+        <p className="text-xs text-slate-600 dark:text-slate-300">Se deshabilitará el acceso e invalidará la sesión activa de inmediato.</p>
+      </ErpActionModal>
     </div>
   );
 }

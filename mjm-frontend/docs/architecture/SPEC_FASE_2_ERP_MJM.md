@@ -1,7 +1,7 @@
 # 🛡️ MJM ERP Administrativo & Operativo (Fase 2) — Contrato Canónico de Arquitectura (`SPEC_FASE_2_ERP_MJM.md`)
 
 > **Documento Canónico de Especificación (Spec-Anchored — `/arquitecto`)**  
-> **Versión:** 2.5.0 (Hitos 1–5 + Malla de Seguridad Caja Negra implementados y verificados en local: `53/53` tests PASS, `vite build` OK)  
+> **Versión:** 2.5.0 (Hitos 1–5 + Malla de Seguridad Caja Negra implementados y verificados en local: `54/54` tests PASS, `vite build` OK)  
 > **Fecha:** 2026-12-18  
 > **Base Operativa:** `mjm-frontend` (Fase 1 `v2.1.0` + Fase 2 `v2.5.0` en local `http://localhost:3005`, **JavaScript puro + JSDoc**, sin TypeScript ni Zod en `package.json`)  
 > **Vínculos Canónicos:** [`SPEC.md`](../../SPEC.md) (`v2.1.0`) · [`PROJECT_ATLAS.md`](./PROJECT_ATLAS.md) (`v2.5.0`)  
@@ -15,10 +15,13 @@
   - `src/utils/metrologyCore.js`, `src/utils/panolRules.js`, `src/utils/biComandoCore.js`, `src/utils/code128.js` y sus suites `test/metrology.test.js`, `test/panol.test.js`, `test/biComando.test.js`, `test/certificateEval.test.js`.
   - `src/services/instruments.js` permanece protegido en `READ-ONLY LOCK` mientras vivan las 3 suites standalone en `test/` (`challenger_tenant_isolation.test.js`, `reviewer_m1_security_stress.mjs`, `challenger_m1_2_empirical.js`) que lo consumen.
   - Flujos actuales de clientes externos (`deltapruebas-sandbox`, `OUumulD5EqPIbuHXb1P1`, `armada-piloto`, `sandboxdemo`) y la ruta heredada `/dashboard/cotizador` (`src/pages/dashboard/Cotizador.jsx`), la cual permanece restringida exclusivamente a `superadmin` conforme `SPEC.md §1.2` (`RED-02`).
-- **Regla Innegociable de Diseño Visual (Cero Stitch / Cero Rediseño):**
-  - **Prohibida** la adopción de Stitch (`DESIGN.md` / `screen.png`) y **cero cambios de diseño visual/UI** sobre Fase 1. Fase 2 reutiliza los componentes, layout y estética actuales de `mjm-frontend` y **únicamente integra lógica de procesos**.
+- **Regla de Diseño Visual (Fase 1 Intocable / Kit Compartido ERP en Fase 2 + Portales Públicos):**
+  - **Prohibida** la adopción de Stitch (`DESIGN.md` / `screen.png`) y **cero cambios de diseño visual/UI** sobre las vistas de Fase 1 (salvo limpieza puntual de leaks/mocks reales en `DashboardKPIs.jsx`, `HojaDeVidaPrint.jsx`, `Calendario.jsx` y `HojaDeVida.jsx`).
+  - Para **Fase 2 (`/dashboard/erp/*`)** y los **2 Portales Públicos** (`src/pages/public/OfertaPublicaCliente.jsx` y `src/pages/public/EstadoPublicoOS.jsx`), se autoriza y estandariza el **Kit Compartido ERP (`src/components/erp/`)**: `ErpPageHeader.jsx`, `ErpStatCard.jsx`, `ErpStatusBadge.jsx`, `ErpEmptyState.jsx`, `ErpActionModal.jsx`, `ErpField.jsx`, `ErpDrawer.jsx`, `ErpDataTable.jsx` y `ErpWorkspaceTabs.jsx`.
+  - El layout de Fase 2 adopta diseño **Tabla Full-Width + Slide-Over Drawer** (sin formularios fijos permanentes a la izquierda), respiro `pt-5 sm:pt-6 max-w-[1440px] mx-auto` aplicado **exclusivamente** a `/dashboard/erp/*` (sin afectar Fase 1), poda de jerga técnica (`M0..M9`, `FSM`, `Shadow Tenants`, `Padre->Hijo`, `idempotente`, enums `snake_case`) y guía operativa bajo demanda mediante botón `?` en `ErpPageHeader.jsx`.
+  - El Kit ERP utiliza tokens institucionales **`#234c74` (`mjm-navy`)** y **`#f7931b` (`mjm-orange`)** junto a las clases base de `src/index.css` (`.premium-card`, `.input-precision` con fondo sólido `bg-white dark:bg-slate-900` en `<select>`, `font-space`, `font-data`, prohibiendo utilidades Tailwind v4 inexistentes como `shadow-xs`/`backdrop-blur-xs`). Prohíbe `window.prompt`/`window.confirm` en **las 13 vistas ERP y 2 portales públicos** (solo `ErpActionModal`), prohíbe `<select>` con `bg-transparent` en todo ERP (incluido `ShadowTenantSwitcher.jsx`), y exige firma manuscrita `<canvas>` PNG (`data:image/png;base64,...`) en `ErpLiberacion.jsx` y como precondición obligatoria en `erpService.transitionOrdenServicioRemote` (eliminando cualquier fallback `FIRMA_*`).
 - **Regla de Auto-Explicación de Pantallas (`REF-MANUAL-OPERATIVO-IN-SITU-DRAWER v3.0`):**
-  - Toda vista operativa `/dashboard/erp/*` DEBE incorporar `ProcessTooltip` (`src/components/erp/ProcessTooltip.jsx`) sobre KPIs/fórmulas/candados y `ModuleProcessGuide` (`src/components/erp/ModuleProcessGuide.jsx`) con diccionario centralizado `src/utils/erpGuides.js` (sin cambiar el diseño visual de Fase 1 ni inflar las vistas por encima de 600 líneas).
+  - Toda vista operativa `/dashboard/erp/*` DEBE incorporar `ProcessTooltip` (`src/components/erp/ProcessTooltip.jsx`) sobre KPIs/fórmulas/candados y `ModuleProcessGuide` (`src/components/erp/ModuleProcessGuide.jsx`, accesible vía botón `?` en `ErpPageHeader.jsx` aceptando `guide` o `guideKey`) con diccionario centralizado `src/utils/erpGuides.js` (manteniendo cada vista `<= 600` líneas).
 - **Estrategia de "Cables Pelados" (*Clean Boundary Harness*):**
   - Todo el ERP interno vive bajo rutas `/dashboard/erp/*` protegidas por `<FeatureRoute feature="erp_mjm" />` y roles internos MJM (`isMjmStaff()`).
   - Si un cliente del ERP también usa el SaaS de metrología, se vincula mediante `clientTenantId` opcional en `ClienteERP`, sin mezclar datos financieros internos dentro del tenant del cliente.
@@ -53,7 +56,7 @@ flowchart LR
 - **Ajustes obligatorios en `DashboardLayout.jsx`, `authStore.js`, `Login.jsx`, `Settings.jsx` y Cloud Functions:**
   - Agregar badges de rol explícitos para `mjm_gerente`, `mjm_admin`, `mjm_asistente`, `mjm_apoyo`, `mjm_contadora` (evitando caer en `Cliente Corporativo`).
   - Reescribir el selector de breadcrumb en `DashboardLayout.jsx:395` usando coincidencia por ruta completa (`location.pathname.startsWith(...)` o mapa exacto) en lugar de `.split('/').pop()` para evitar colisión entre `/dashboard/cotizador` (legacy) y `/dashboard/erp/cotizador`.
-  - Cuando `user.rol` sea `mjm_*` (no `superadmin`), el menú lateral muestra la sección **ERP MJM** (según permisos del rol; en `Login.jsx:37` redirigir por defecto a `/dashboard/erp/gerencia` para `mjm_gerente`, `/dashboard/erp/ordenes` para `mjm_admin`, `/dashboard/erp/comercial` para `mjm_asistente`, `/dashboard/erp/laboratorio` para `mjm_apoyo`, `/dashboard/erp/tesoreria` para `mjm_contadora`) y oculta módulos exclusivos de clientes SaaS (`pañol`, `bi_comando`) si no están habilitados en `mjm-interno`.
+  - Cuando `user.rol` sea `mjm_*` (no `superadmin`), el menú lateral agrupa los 13 módulos ERP en **5 Workspaces** (`Dirección`, `Comercial`, `Operaciones`, `Finanzas`, `Planeación`) con iconos propios y sub-tabs superiores (`ErpWorkspaceTabs`), manteniendo `ERP_NAV_CONFIG` plano para `App.jsx` y permisos por rol (en `Login.jsx:37` redirigir por defecto a `/dashboard/erp/gerencia` para `mjm_gerente`, `/dashboard/erp/ordenes` para `mjm_admin`, `/dashboard/erp/comercial` para `mjm_asistente`, `/dashboard/erp/laboratorio` para `mjm_apoyo`, `/dashboard/erp/tesoreria` para `mjm_contadora`), ocultando módulos exclusivos de clientes SaaS (`pañol`, `bi_comando`) si no están habilitados en `mjm-interno`.
   - **Blindaje de Autenticación (`authStore.js` + `usuarios/{uid}`):**
     1. Eliminar los emails quemados `admin@mjm.com` y `proyectos@asesoriasmjm.com` en `authStore.js:183-184` (resolver `isSuperAdmin` exclusivamente por Custom Claims y `usuarios/{uid}`).
     2. Extender `usuarios/{uid}` con `activo: boolean` (default `true`), `fechaExpiracionAcceso?: number | null` (**Unix epoch ms UTC** — nunca string `YYYY-MM-DD`, para comparación nativa segura con `request.time.toMillis()` en Firestore Rules; `null` si no expira) y `competenciasMagnitudes?: string[]`; validar `activo !== false` y expiración vigente tanto en `login()` como en `initializeAuth()` y en `firestore.rules`, con botón **Revocar Acceso en 1 Clic** (Cloud Function `revokeUserSession`, autorizada solo para `superadmin | mjm_gerente | mjm_admin` sobre usuarios de `mjm-interno`, usando `admin.auth().revokeRefreshTokens(uid)`).
@@ -444,6 +447,8 @@ export const LINEAS_CON_INGRESO_EQUIPO = new Set([
  * @typedef {Object} HitoProyectoOS
  * @property {string} id
  * @property {string} osId
+ * @property {string} consecutivoOS
+ * @property {string} clienteId
  * @property {LineaNegocioMJM} lineaNegocio
  * @property {number} orden
  * @property {string} titulo
@@ -707,7 +712,7 @@ precioSugeridoObjetivoCOP = denom > 0
 - `valorDescuentoCOP = Math.round(subtotalCOP * (descuentoPct / 100))` (`descuentoPct` clamp `0..100`)
 - `baseNetaCOP = subtotalCOP - valorDescuentoCOP`; `ivaCOP = Math.round(baseNetaCOP * (ivaPct / 100))`; `totalCOP = baseNetaCOP + ivaCOP`
 - `costoTotalCOP = hojaCosteo ? hojaCosteo.costoTotalPresupuestadoCOP : sum(item.cantidad * item.costoEstimadoCOP)`
-- `costoFinancieroPlazoCOP = Math.round(baseNetaCOP * tasaFinanciamientoPlazo)`
+- `costoFinancieroPlazoCOP = Math.round(baseNetaCOP * tasaFinanciamientoPlazo)` (si `condicionesPago` se omite pero `hojaCosteo.plazoPagoDias` viene definido, conserva `hojaCosteo.plazoPagoDias` sin degradar a `0`).
 - `margenEstimadoPct = baseNetaCOP > 0 ? Math.round(((baseNetaCOP - costoTotalCOP - costoFinancieroPlazoCOP) / baseNetaCOP) * 10000) / 100 : 0`
 - **Semáforo normal (`modoNegociacionMacro === false`):** `'verde'` si `margenEstimadoPct >= margenObjetivoLineaPct`; `'amarillo_sacrificio'` si `margenMinimoLineaPct <= margenEstimadoPct < margenObjetivoLineaPct`; `'rojo_bloqueado'` si `margenEstimadoPct < margenMinimoLineaPct`.
 - **Modo Negociación Macro (`modoNegociacionMacro === true`):** el margen se evalúa sobre el paquete consolidado (todos los ítems) y el piso pasa a `pisoMacroPct = margenMinimoLineaPct * margenMacroPisoRatio`. Semáforo: `'amarillo_sacrificio'` si `margenEstimadoPct >= pisoMacroPct`, `'rojo_bloqueado'` si `< pisoMacroPct`. Nunca es `'verde'` (siempre requiere `mjm_gerente | superadmin` + `motivoNegociacionMacro`).

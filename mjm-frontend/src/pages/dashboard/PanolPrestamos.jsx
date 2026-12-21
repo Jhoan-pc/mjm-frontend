@@ -891,7 +891,11 @@ export default function PanolPrestamos() {
                       )}
                       {canDelete && (
                         <button
-                          onClick={() => deleteHerramienta(tenantId, h.id)}
+                          onClick={() => {
+                            if (window.confirm(`¿Eliminar herramienta "${h.nombre || h.codigo}"?`)) {
+                              deleteHerramienta(tenantId, h.id).catch((err) => alert(err?.message || 'Error al eliminar herramienta.'));
+                            }
+                          }}
                           className="p-1.5 rounded-lg border border-red-500/30 text-red-600 cursor-pointer"
                         >
                           <Trash2 size={13} />
@@ -973,7 +977,11 @@ export default function PanolPrestamos() {
                       )}
                       {canDelete && (
                         <button
-                          onClick={() => deleteFuncionario(tenantId, f.id)}
+                          onClick={() => {
+                            if (window.confirm(`¿Eliminar funcionario "${f.nombre}"?`)) {
+                              deleteFuncionario(tenantId, f.id).catch((err) => alert(err?.message || 'Error al eliminar funcionario.'));
+                            }
+                          }}
                           className="p-1.5 rounded-lg border border-red-500/30 text-red-600 cursor-pointer"
                         >
                           <Trash2 size={13} />

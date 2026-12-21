@@ -1049,7 +1049,7 @@ export default function ComprobacionMetrologica() {
         a.estado === 'todo' && 
         new Date(a.fechaProgramada) < new Date()
       );
-      if (hasOverduePending && !totalAlertas) {
+      if (hasOverduePending) {
         totalAlertas++;
       }
     });

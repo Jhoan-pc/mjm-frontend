@@ -1,16 +1,47 @@
 import React, { useState } from 'react';
-import { Receipt, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Receipt, CheckCircle2, AlertTriangle, Plus } from 'lucide-react';
 import { useAuthStore } from '../../../store/authStore';
 import { useErpBootstrap } from '../../../hooks/useErpBootstrap';
-import ModuleProcessGuide from '../../../components/erp/ModuleProcessGuide';
-import ProcessTooltip from '../../../components/erp/ProcessTooltip';
-import { ERP_MODULE_GUIDES, ERP_TOOLTIPS } from '../../../utils/erpGuides';
+import {
+  ErpDataTable,
+  ErpDrawer,
+  ErpField,
+  ErpPageHeader,
+  ErpStatCard,
+  ErpStatusBadge,
+  ProcessTooltip,
+} from '../../../components/erp';
+import { ERP_TOOLTIPS } from '../../../utils/erpGuides';
 import { aprobarGastoCampo, createGastoCampo } from '../../../services/erpService';
+
+const CAT_LABELS = {
+  viaticos: 'Viáticos',
+  peajes: 'Peajes',
+  hospedaje: 'Hospedaje',
+  alimentacion: 'Alimentación',
+  transporte_equipo: 'Transporte de equipo',
+  insumos_urgentes: 'Insumos urgentes',
+};
+
+const MEDIO_LABELS = {
+  efectivo: 'Efectivo',
+  transferencia: 'Transferencia',
+  tarjeta_corporativa: 'Tarjeta corporativa',
+};
+
+const SOPORTE_LABELS = {
+  factura_electronica: 'Factura electrónica',
+  cuenta_cobro: 'Cuenta de cobro',
+  recibo_caja: 'Recibo de caja',
+  tiquete_pos: 'Tiquete POS',
+};
 
 export default function ErpGastosCampo() {
   const { user, isSuperAdmin } = useAuthStore();
   const { gastosCampo, ordenes } = useErpBootstrap();
-  const [form, setForm] = useState({ categoria: 'viaticos', descripcion: '', montoCOP: 0, medioPago: 'efectivo', tipoSoporte: 'factura_electronica', osId: '', nitProveedor: '', fechaGasto: new Date().toISOString().slice(0, 10) });
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [form, setForm] = useState({ categoria: 'viaticos', descripcion: '', montoCOP: 0, medioPago: 'efectivo', tipoSoporte: 'factura_electronica', osId: '', nitProveedor: '', fechaGasto: today });
   const [soporteFile, setSoporteFile] = useState(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
@@ -25,6 +56,7 @@ export default function ErpGastosCampo() {
       await createGastoCampo({ ...form, consecutivoOS: os?.consecutivoOS || '' }, user.id, soporteFile);
       setForm({ ...form, descripcion: '', montoCOP: 0 });
       setSoporteFile(null);
+      setDrawerOpen(false);
       setMsg({ type: 'ok', text: 'Gasto de campo registrado.' });
     } catch (err) {
       setMsg({ type: 'err', text: err.message });
@@ -37,7 +69,7 @@ export default function ErpGastosCampo() {
     setBusy(true);
     try {
       await aprobarGastoCampo(g, user.id);
-      setMsg({ type: 'ok', text: 'Gasto aprobado e imputado al Margen Real.' });
+      setMsg({ type: 'ok', text: 'Gasto aprobado e imputado al margen real.' });
     } catch (err) {
       setMsg({ type: 'err', text: err.message });
     } finally {
@@ -45,71 +77,103 @@ export default function ErpGastosCampo() {
     }
   };
 
+  const totalMonto = (gastosCampo || []).reduce((acc, g) => acc + (Number(g.montoCOP) || 0), 0);
+  const pendientes = (gastosCampo || []).filter((g) => g.estado === 'registrado').length;
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border rounded-2xl p-5 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#234c74]/10 text-[#234c74] dark:text-[#f7931b] flex items-center justify-center">
-            <Receipt className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-extrabold">M7.3 · Gastos de Campo & Viáticos</h1>
-              <ProcessTooltip {...ERP_TOOLTIPS.margenEstimado} />
-            </div>
-            <p className="text-xs text-slate-500">Soporte fotográfico obligatorio e imputación directa sin doble conteo a la OS.</p>
-          </div>
-        </div>
+      <ErpPageHeader
+        icon={Receipt}
+        title="Gastos de Campo"
+        guideKey="gastos"
+        badge={<ProcessTooltip {...ERP_TOOLTIPS.margenEstimado} />}
+        actions={(
+          <button onClick={() => setDrawerOpen(true)} className="h-9 px-3.5 rounded-lg bg-[#234c74] hover:bg-[#1b3c5d] text-white text-xs font-semibold flex items-center gap-1.5">
+            <Plus className="w-3.5 h-3.5" /> Registrar Gasto
+          </button>
+        )}
+      />
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <ErpStatCard label="Total Registrado" value={`$${totalMonto.toLocaleString('es-CO')}`} icon={Receipt} tone="navy" />
+        <ErpStatCard label="Por Aprobar" value={pendientes} icon={AlertTriangle} tone="amber" />
+        <ErpStatCard label="Comprobantes" value={gastosCampo.length} icon={CheckCircle2} tone="emerald" />
       </div>
 
       {msg && (
-        <div className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 ${msg.type === 'ok' ? 'bg-emerald-500/10 text-emerald-600' : 'bg-rose-500/10 text-rose-600'}`}>
+        <div className={`px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 ${msg.type === 'ok' ? 'bg-emerald-500/10 text-emerald-600' : 'bg-rose-500/10 text-rose-600'}`}>
           {msg.type === 'ok' ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
           {msg.text}
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <form onSubmit={handleSubmit} className="bg-white dark:bg-slate-900 border rounded-2xl p-4 space-y-2.5 h-fit">
-          <h2 className="text-sm font-extrabold">Registrar Gasto</h2>
-          <select value={form.categoria} onChange={(e) => setForm({ ...form, categoria: e.target.value })} className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent">
-            {['viaticos', 'peajes', 'hospedaje', 'alimentacion', 'transporte_equipo', 'insumos_urgentes'].map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
-          <div className="grid grid-cols-2 gap-2">
-            <select value={form.medioPago} onChange={(e) => setForm({ ...form, medioPago: e.target.value })} className="px-3 py-2 text-xs rounded-xl border bg-transparent">
-              {['efectivo', 'transferencia', 'tarjeta_corporativa'].map((m) => <option key={m} value={m}>{m}</option>)}
-            </select>
-            <select value={form.tipoSoporte} onChange={(e) => setForm({ ...form, tipoSoporte: e.target.value })} className="px-3 py-2 text-xs rounded-xl border bg-transparent">
-              {['factura_electronica', 'cuenta_cobro', 'recibo_caja', 'tiquete_pos'].map((s) => <option key={s} value={s}>{s}</option>)}
-            </select>
-          </div>
-          <input value={form.descripcion} onChange={(e) => setForm({ ...form, descripcion: e.target.value })} placeholder="Descripción del gasto *" className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent" required />
-          <input type="number" min="1" value={form.montoCOP} onChange={(e) => setForm({ ...form, montoCOP: Number(e.target.value) })} placeholder="Monto COP *" className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent" required />
-          <select value={form.osId} onChange={(e) => setForm({ ...form, osId: e.target.value })} className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent">
-            <option value="">OS asociada (opcional)</option>
-            {ordenes.map((o) => <option key={o.id} value={o.id}>{o.consecutivoOS} · {o.clienteNombre}</option>)}
-          </select>
-          <input type="file" accept="image/*,application/pdf" onChange={(e) => setSoporteFile(e.target.files?.[0] || null)} className="text-xs" required />
-          <button disabled={busy} className="w-full py-2 rounded-xl bg-[#234c74] text-white text-xs font-bold">Enviar Gasto</button>
-        </form>
-
-        <div className="lg:col-span-2 space-y-2">
-          {gastosCampo.map((g) => (
-            <div key={g.id} className="bg-white dark:bg-slate-900 border rounded-2xl p-3.5 text-xs flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <span className="font-bold">{g.descripcion}</span> ({g.categoria}) · ${Number(g.montoCOP || 0).toLocaleString('es-CO')} · {g.consecutivoOS || 'General'} · <b>{g.estado}</b>
+      <ErpDataTable
+        rows={gastosCampo}
+        emptyIcon={Receipt}
+        emptyTitle="Sin gastos registrados"
+        emptyDescription="Registra viáticos, peajes o insumos en ruta con su soporte fotográfico."
+        emptyAction={<button onClick={() => setDrawerOpen(true)} className="btn-precision-secondary">+ Registrar Gasto</button>}
+        columns={[
+          { key: 'descripcion', label: 'Descripción', render: (g) => <span className="font-semibold">{g.descripcion}</span> },
+          { key: 'categoria', label: 'Categoría', render: (g) => CAT_LABELS[g.categoria] || g.categoria },
+          { key: 'consecutivoOS', label: 'Orden', render: (g) => <span className="font-data">{g.consecutivoOS || 'General'}</span> },
+          { key: 'estado', label: 'Estado', render: (g) => <ErpStatusBadge status={g.estado} /> },
+          { key: 'montoCOP', label: 'Monto', align: 'right', render: (g) => `$${Number(g.montoCOP || 0).toLocaleString('es-CO')}` },
+          {
+            key: 'acciones',
+            label: '',
+            align: 'right',
+            render: (g) => (
+              <div className="flex justify-end items-center gap-2">
+                {g.soporteFotoUrl && (
+                  <a href={g.soporteFotoUrl} target="_blank" rel="noreferrer" className="text-[11px] font-semibold underline text-[#234c74] dark:text-[#f7931b]">
+                    Ver Soporte
+                  </a>
+                )}
+                {puedeAprobar && g.estado === 'registrado' && (
+                  <button onClick={() => handleApprove(g)} disabled={busy} className="px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-semibold">Aprobar</button>
+                )}
               </div>
-              {puedeAprobar && g.estado === 'registrado' && (
-                <button onClick={() => handleApprove(g)} disabled={busy} className="px-3 py-1 rounded-lg bg-emerald-600 text-white font-bold">
-                  Aprobar
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
+            ),
+          },
+        ]}
+      />
 
-      <ModuleProcessGuide guide={ERP_MODULE_GUIDES.gastos} />
+      <ErpDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} title="Registrar Gasto de Campo">
+        <form onSubmit={handleSubmit} className="space-y-3">
+          <ErpField label="Categoría">
+            <select value={form.categoria} onChange={(e) => setForm({ ...form, categoria: e.target.value })} className="input-precision w-full">
+              {Object.entries(CAT_LABELS).map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
+            </select>
+          </ErpField>
+          <div className="grid grid-cols-2 gap-2">
+            <ErpField label="Medio de pago">
+              <select value={form.medioPago} onChange={(e) => setForm({ ...form, medioPago: e.target.value })} className="input-precision w-full">
+                {Object.entries(MEDIO_LABELS).map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
+              </select>
+            </ErpField>
+            <ErpField label="Tipo de soporte">
+              <select value={form.tipoSoporte} onChange={(e) => setForm({ ...form, tipoSoporte: e.target.value })} className="input-precision w-full">
+                {Object.entries(SOPORTE_LABELS).map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
+              </select>
+            </ErpField>
+          </div>
+          <ErpField label="Descripción" required><input value={form.descripcion} onChange={(e) => setForm({ ...form, descripcion: e.target.value })} className="input-precision w-full" required /></ErpField>
+          <div className="grid grid-cols-2 gap-2">
+            <ErpField label="Monto (COP)" required><input type="number" min="1" value={form.montoCOP} onChange={(e) => setForm({ ...form, montoCOP: Number(e.target.value) })} className="input-precision w-full font-data" required /></ErpField>
+            <ErpField label="Fecha del gasto"><input type="date" value={form.fechaGasto} onChange={(e) => setForm({ ...form, fechaGasto: e.target.value })} className="input-precision w-full" /></ErpField>
+          </div>
+          <ErpField label="NIT / Cédula proveedor"><input value={form.nitProveedor} onChange={(e) => setForm({ ...form, nitProveedor: e.target.value })} placeholder="Opcional" className="input-precision w-full font-data" /></ErpField>
+          <ErpField label="Orden asociada (opcional)">
+            <select value={form.osId} onChange={(e) => setForm({ ...form, osId: e.target.value })} className="input-precision w-full">
+              <option value="">Gasto general</option>
+              {ordenes.map((o) => <option key={o.id} value={o.id}>{o.consecutivoOS} · {o.clienteNombre}</option>)}
+            </select>
+          </ErpField>
+          <ErpField label="Soporte fotográfico / PDF" required><input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(e) => setSoporteFile(e.target.files?.[0] || null)} className="text-xs" required /></ErpField>
+          <button disabled={busy} className="w-full h-9 rounded-lg bg-[#234c74] text-white text-xs font-semibold">Enviar Gasto</button>
+        </form>
+      </ErpDrawer>
     </div>
   );
 }

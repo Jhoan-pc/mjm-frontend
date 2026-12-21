@@ -1,10 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { Microscope, Package, Truck, Thermometer, Wrench, Search, CheckCircle2, AlertTriangle, Upload } from 'lucide-react';
+import { Microscope, Package, Truck, Thermometer, Wrench, Search, CheckCircle2, AlertTriangle, Upload, Plus } from 'lucide-react';
 import { useAuthStore } from '../../../store/authStore';
 import { useErpBootstrap, normalizeSearchText } from '../../../hooks/useErpBootstrap';
-import ModuleProcessGuide from '../../../components/erp/ModuleProcessGuide';
-import ProcessTooltip from '../../../components/erp/ProcessTooltip';
-import { ERP_MODULE_GUIDES, ERP_TOOLTIPS } from '../../../utils/erpGuides';
+import {
+  ErpDataTable,
+  ErpDrawer,
+  ErpField,
+  ErpPageHeader,
+  ErpStatusBadge,
+  ProcessTooltip,
+} from '../../../components/erp';
+import { ERP_TOOLTIPS } from '../../../utils/erpGuides';
 import { calcularPoliticaStock } from '../../../utils/erpCore';
 import {
   createRemisionLogistica,
@@ -15,15 +21,41 @@ import {
   uploadErpFile,
 } from '../../../services/erpService';
 
+const REMISION_LABELS = {
+  ingreso_cliente: 'Ingreso de cliente',
+  salida_cliente: 'Entrega a cliente',
+  salida_subcontratacion: 'Salida a subcontratación',
+  retorno_subcontratacion: 'Retorno de subcontratación',
+  despacho_venta: 'Despacho por venta',
+  despacho_muestra_demo: 'Despacho muestra / demo',
+  retorno_muestra_demo: 'Retorno muestra / demo',
+};
+
+const ACRED_LABELS = {
+  acreditado_onac: 'Acreditado ONAC',
+  trazable: 'Trazable',
+  trazable_no_acreditado: 'Trazable (no acreditado)',
+  mantenimiento_especializado: 'Mantenimiento especializado',
+  suministros: 'Suministros',
+  fabricante: 'Fabricante',
+};
+
+const CONDICION_LABELS = {
+  conforme: 'Conforme',
+  observacion: 'Con observación',
+  danado: 'Dañado',
+};
+
 export default function ErpLaboratorio() {
-  const { user } = useAuthStore();
+  const { user, isSuperAdmin } = useAuthStore();
   const { ordenes, equiposOs, remisiones, inventarioLab, proveedores, temperaturaLab, movimientosInv } = useErpBootstrap();
   const [tab, setTab] = useState('equipos');
   const [search, setSearch] = useState('');
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
 
-  const [eqForm, setEqForm] = useState({ osId: '', equipo: '', marca: '', modelo: '', serial: '', codigoInterno: '', magnitud: 'Masa', accesorios: '' });
+  const [eqForm, setEqForm] = useState({ osId: '', equipo: '', marca: '', modelo: '', serial: '', codigoInterno: '', magnitud: 'Masa', instrumentId: '', resultadoConformidad: 'Conforme', accesorios: '' });
   const [remForm, setRemForm] = useState({ osId: '', tipo: 'ingreso_cliente', clienteNombre: '', inventarioItemId: '', cantidad: 1, fechaEstimadaRetorno: '', observaciones: '' });
   const [remFiles, setRemFiles] = useState([]);
   const [invForm, setInvForm] = useState({ descripcion: '', codigo: '', politicaReposicion: 'kanban_minmax', stockActual: 0, stockMinimoSeguridad: 2, stockMaximo: 10, costoUnitarioPromedioCOP: 0 });
@@ -44,12 +76,13 @@ export default function ErpLaboratorio() {
   const handleSaveEquipo = async (e) => {
     e.preventDefault();
     const os = ordenes.find((o) => o.id === eqForm.osId);
-    if (!os) return notify('err', 'Selecciona una OS.');
+    if (!os) return notify('err', 'Selecciona una orden.');
     setBusy(true);
     try {
       await saveEquipoOs({ ...eqForm, consecutivoOS: os.consecutivoOS, estadoEquipo: 'en_proceso' });
       setEqForm({ ...eqForm, equipo: '', serial: '', codigoInterno: '' });
-      notify('ok', 'Equipo ingresado en OS.');
+      setDrawerOpen(false);
+      notify('ok', 'Equipo ingresado en orden.');
     } catch (err) {
       notify('err', err.message);
     } finally {
@@ -62,13 +95,14 @@ export default function ErpLaboratorio() {
     setBusy(true);
     try {
       const up = await uploadErpFile('certificados', eq.osId, file);
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
       await saveEquipoOs(
         {
           ...eq,
-          estadoEquipo: 'pendiente_liberacion',
+          estadoEquipo: eq.estadoEquipo === 'liberado' ? 'liberado' : 'pendiente_liberacion',
           certificadoStoragePath: up.storagePath,
           certificadoUrl: up.url,
-          fechaCertificado: new Date().toISOString().slice(0, 10),
+          fechaCertificado: today,
         },
         eq.id
       );
@@ -93,17 +127,11 @@ export default function ErpLaboratorio() {
       const isRetorno = ['retorno_subcontratacion', 'retorno_muestra_demo'].includes(remForm.tipo);
       if ((isSalida || isRetorno) && urls.length === 0) {
         setBusy(false);
-        return notify('err', 'Debes adjuntar al menos 1 foto para salidas/retornos.');
+        return notify('err', 'Adjunta al menos 1 foto para salidas/retornos.');
       }
-      const res = await createRemisionLogistica(
-        {
-          ...remForm,
-          ...(isSalida ? { fotosSalidaUrls: urls } : {}),
-          ...(isRetorno ? { fotosRetornoUrls: urls } : {}),
-        },
-        user.id
-      );
+      const res = await createRemisionLogistica({ ...remForm, ...(isSalida ? { fotosSalidaUrls: urls } : {}), ...(isRetorno ? { fotosRetornoUrls: urls } : {}) }, user.id);
       setRemFiles([]);
+      setDrawerOpen(false);
       notify('ok', `Remisión ${res.consecutivo} registrada.`);
     } catch (err) {
       notify('err', err.message);
@@ -112,186 +140,223 @@ export default function ErpLaboratorio() {
     }
   };
 
+  const puedeCrearProveedor = isSuperAdmin || ['mjm_gerente', 'mjm_admin'].includes(user?.rol);
+  const puedeCrearInventario = isSuperAdmin || ['mjm_gerente', 'mjm_admin'].includes(user?.rol);
+  const puedeVerCta = (tab !== 'proveedores' || puedeCrearProveedor) && (tab !== 'inventario' || puedeCrearInventario);
+  const ctaLabel = tab === 'equipos' ? 'Ingresar Equipo' : tab === 'logistica' ? 'Nueva Remisión' : tab === 'inventario' ? 'Nuevo Ítem' : tab === 'proveedores' ? 'Nuevo Proveedor' : 'Registrar Lectura';
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#234c74]/10 text-[#234c74] dark:text-[#f7931b] flex items-center justify-center">
-            <Microscope className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-extrabold">M4 & M4.1 · Laboratorio, Logística & Inventario Dual</h1>
-              <ProcessTooltip {...ERP_TOOLTIPS.patronPropioVigente} />
+      <ErpPageHeader
+        icon={Microscope}
+        title="Laboratorio & Logística"
+        guideKey="laboratorio"
+        badge={<ProcessTooltip {...ERP_TOOLTIPS.patronPropioVigente} />}
+        actions={(
+          <>
+            <div className="relative w-52">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Serial, código, orden..." className="input-precision w-full pl-8" />
             </div>
-            <p className="text-xs text-slate-500">Equipos en custodia, remisiones con fotos, vitrina propia (stockEnDemo), proveedores EX-02 y condiciones ambientales.</p>
-          </div>
-        </div>
-        <div className="relative w-56">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Serial, código, OS..." className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent" />
-        </div>
-      </div>
+            {puedeVerCta && (
+              <button onClick={() => setDrawerOpen(true)} className="h-9 px-3.5 rounded-lg bg-[#234c74] text-white text-xs font-semibold flex items-center gap-1.5">
+                <Plus className="w-3.5 h-3.5" /> {ctaLabel}
+              </button>
+            )}
+          </>
+        )}
+      />
 
       {msg && (
-        <div className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 ${msg.type === 'ok' ? 'bg-emerald-500/10 text-emerald-600' : 'bg-rose-500/10 text-rose-600'}`}>
+        <div className={`px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 ${msg.type === 'ok' ? 'bg-emerald-500/10 text-emerald-600' : 'bg-rose-500/10 text-rose-600'}`}>
           {msg.type === 'ok' ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
           {msg.text}
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-1.5">
         {[
-          { id: 'equipos', label: `Equipos OS (${equiposOs.length})`, icon: Wrench },
-          { id: 'logistica', label: `Logística M4.1 (${remisiones.length})`, icon: Truck },
+          { id: 'equipos', label: `Equipos (${equiposOs.length})`, icon: Wrench },
+          { id: 'logistica', label: `Logística (${remisiones.length})`, icon: Truck },
           { id: 'inventario', label: `Vitrina & Stock (${inventarioLab.length})`, icon: Package },
-          { id: 'proveedores', label: `Proveedores EX-02 (${proveedores.length})`, icon: Truck },
-          { id: 'ambiente', label: `Temp/HR (${temperaturaLab.length})`, icon: Thermometer },
+          { id: 'proveedores', label: `Proveedores (${proveedores.length})`, icon: Truck },
+          { id: 'ambiente', label: `Temp / HR (${temperaturaLab.length})`, icon: Thermometer },
         ].map((t) => (
-          <button key={t.id} onClick={() => setTab(t.id)} className={`px-3 py-2 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${tab === t.id ? 'bg-[#234c74] text-white' : 'bg-white dark:bg-slate-900'}`}>
+          <button key={t.id} onClick={() => setTab(t.id)} className={`px-3 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 ${tab === t.id ? 'bg-[#234c74] text-white border-[#234c74]' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'}`}>
             <t.icon className="w-3.5 h-3.5" /> {t.label}
           </button>
         ))}
       </div>
 
       {tab === 'equipos' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <form onSubmit={handleSaveEquipo} className="bg-white dark:bg-slate-900 border rounded-2xl p-4 space-y-2.5 h-fit">
-            <h2 className="text-sm font-extrabold">Ingresar Equipo a OS (Carril B)</h2>
-            <select value={eqForm.osId} onChange={(e) => setEqForm({ ...eqForm, osId: e.target.value })} className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent" required>
-              <option value="">Seleccionar OS...</option>
-              {ordenes.map((o) => <option key={o.id} value={o.id}>{o.consecutivoOS} · {o.clienteNombre}</option>)}
-            </select>
-            <input value={eqForm.equipo} onChange={(e) => setEqForm({ ...eqForm, equipo: e.target.value })} placeholder="Nombre equipo *" className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent" required />
-            <div className="grid grid-cols-2 gap-2">
-              <input value={eqForm.serial} onChange={(e) => setEqForm({ ...eqForm, serial: e.target.value })} placeholder="Serial" className="px-3 py-2 text-xs rounded-xl border bg-transparent" />
-              <input value={eqForm.codigoInterno} onChange={(e) => setEqForm({ ...eqForm, codigoInterno: e.target.value })} placeholder="Código interno" className="px-3 py-2 text-xs rounded-xl border bg-transparent" />
-            </div>
-            <input value={eqForm.accesorios} onChange={(e) => setEqForm({ ...eqForm, accesorios: e.target.value })} placeholder="Accesorios recibidos" className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent" />
-            <button disabled={busy} className="w-full py-2 rounded-xl bg-[#234c74] text-white text-xs font-bold">Registrar Equipo</button>
-          </form>
-
-          <div className="lg:col-span-2 space-y-2">
-            {filteredEquipos.map((eq) => (
-              <div key={eq.id} className="bg-white dark:bg-slate-900 border rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div>
-                  <span className="font-extrabold text-[#234c74] dark:text-[#f7931b] mr-2">{eq.consecutivoOS}</span>
-                  <span className="font-bold">{eq.equipo}</span> · Serial: {eq.serial || '—'} · Estado: <b>{eq.estadoEquipo}</b>
-                </div>
-                <label className="px-3 py-1.5 rounded-lg bg-[#f7931b]/15 text-[#f7931b] font-bold cursor-pointer flex items-center gap-1">
-                  <Upload className="w-3.5 h-3.5" /> {eq.certificadoUrl ? 'Reemplazar PDF' : 'Subir Certificado'}
+        <ErpDataTable
+          rows={filteredEquipos}
+          emptyIcon={Wrench}
+          emptyTitle="Sin equipos en laboratorio"
+          emptyDescription="Ingresa equipos vinculados a una orden para cargar sus certificados."
+          columns={[
+            { key: 'consecutivoOS', label: 'Orden', render: (e) => <span className="font-data font-bold text-[#234c74] dark:text-[#f7931b]">{e.consecutivoOS}</span> },
+            { key: 'equipo', label: 'Equipo', render: (e) => <span className="font-semibold">{e.equipo}</span> },
+            { key: 'serial', label: 'Serial', render: (e) => <span className="font-data">{e.serial || '—'}</span> },
+            { key: 'estadoEquipo', label: 'Estado', render: (e) => <ErpStatusBadge status={e.estadoEquipo} /> },
+            {
+              key: 'acciones',
+              label: '',
+              align: 'right',
+              render: (eq) => (
+                <label className="px-2.5 py-1 rounded-md bg-[#f7931b]/15 text-[#f7931b] font-semibold cursor-pointer inline-flex items-center gap-1 text-[11px]">
+                  <Upload className="w-3 h-3" /> {eq.certificadoUrl ? 'Reemplazar PDF' : 'Subir Certificado'}
                   <input type="file" accept="application/pdf" onChange={(e) => handleUploadCert(eq, e.target.files?.[0])} className="hidden" />
                 </label>
-              </div>
-            ))}
-          </div>
-        </div>
+              ),
+            },
+          ]}
+        />
       )}
 
       {tab === 'logistica' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <form onSubmit={handleCreateRemision} className="bg-white dark:bg-slate-900 border rounded-2xl p-4 space-y-2.5 h-fit">
-            <h2 className="text-sm font-extrabold">Nueva Remisión / Acta M4.1</h2>
-            <select value={remForm.tipo} onChange={(e) => setRemForm({ ...remForm, tipo: e.target.value })} className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent">
-              {['ingreso_cliente', 'salida_cliente', 'salida_subcontratacion', 'retorno_subcontratacion', 'despacho_venta', 'despacho_muestra_demo', 'retorno_muestra_demo'].map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
-            <select value={remForm.osId} onChange={(e) => setRemForm({ ...remForm, osId: e.target.value })} className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent">
-              <option value="">OS asociada (opcional)...</option>
-              {ordenes.map((o) => <option key={o.id} value={o.id}>{o.consecutivoOS} · {o.clienteNombre}</option>)}
-            </select>
-            <input value={remForm.clienteNombre} onChange={(e) => setRemForm({ ...remForm, clienteNombre: e.target.value })} placeholder="Cliente / Destinatario" className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent" />
-            {['despacho_muestra_demo', 'retorno_muestra_demo', 'despacho_venta'].includes(remForm.tipo) && (
-              <div className="grid grid-cols-2 gap-2">
-                <select value={remForm.inventarioItemId} onChange={(e) => setRemForm({ ...remForm, inventarioItemId: e.target.value })} className="px-3 py-2 text-xs rounded-xl border bg-transparent">
-                  <option value="">Ítem vitrina...</option>
-                  {inventarioLab.map((i) => <option key={i.id} value={i.id}>{i.descripcion || i.nombre}</option>)}
-                </select>
-                <input type="number" min="1" value={remForm.cantidad} onChange={(e) => setRemForm({ ...remForm, cantidad: Number(e.target.value) })} placeholder="Cantidad" className="px-3 py-2 text-xs rounded-xl border bg-transparent" />
-              </div>
-            )}
-            {['salida_subcontratacion', 'despacho_muestra_demo'].includes(remForm.tipo) && (
-              <input type="date" value={remForm.fechaEstimadaRetorno} onChange={(e) => setRemForm({ ...remForm, fechaEstimadaRetorno: e.target.value })} className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent" />
-            )}
-            <input type="file" multiple accept="image/*,application/pdf" onChange={(e) => setRemFiles(Array.from(e.target.files || []))} className="text-xs" />
-            <button disabled={busy} className="w-full py-2 rounded-xl bg-[#234c74] text-white text-xs font-bold">Emitir Remisión</button>
-          </form>
-          <div className="lg:col-span-2 space-y-2">
-            {remisiones.map((r) => (
-              <div key={r.id} className="bg-white dark:bg-slate-900 border rounded-2xl p-3 text-xs flex justify-between">
-                <span><b>{r.consecutivo}</b> · {r.tipo} · {r.clienteNombre || '—'}</span>
-                <span className="text-slate-500">{r.condicionFisica}</span>
-              </div>
-            ))}
-          </div>
-        </div>
+        <ErpDataTable
+          rows={remisiones}
+          emptyIcon={Truck}
+          emptyTitle="Sin remisiones logísticas"
+          columns={[
+            { key: 'consecutivo', label: 'Remisión', render: (r) => <span className="font-data font-bold">{r.consecutivo}</span> },
+            { key: 'tipo', label: 'Tipo', render: (r) => REMISION_LABELS[r.tipo] || r.tipo },
+            { key: 'clienteNombre', label: 'Destinatario', render: (r) => r.clienteNombre || '—' },
+            { key: 'condicionFisica', label: 'Condición', render: (r) => CONDICION_LABELS[r.condicionFisica] || r.condicionFisica || '—' },
+          ]}
+        />
       )}
 
       {tab === 'inventario' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <form onSubmit={(e) => { e.preventDefault(); saveInventarioLabItem(invForm).then(() => notify('ok', 'Ítem guardado en vitrina.')); }} className="bg-white dark:bg-slate-900 border rounded-2xl p-4 space-y-2.5 h-fit">
-            <h2 className="text-sm font-extrabold">Ítem Vitrina / Repuesto (Carril A)</h2>
-            <input value={invForm.descripcion} onChange={(e) => setInvForm({ ...invForm, descripcion: e.target.value })} placeholder="Descripción ítem" className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent" required />
-            <div className="grid grid-cols-2 gap-2">
-              <input type="number" min="0" value={invForm.stockActual} onChange={(e) => setInvForm({ ...invForm, stockActual: Number(e.target.value) })} placeholder="Stock actual" className="px-3 py-2 text-xs rounded-xl border bg-transparent" />
-              <input type="number" min="0" value={invForm.stockMinimoSeguridad} onChange={(e) => setInvForm({ ...invForm, stockMinimoSeguridad: Number(e.target.value) })} placeholder="Mínimo" className="px-3 py-2 text-xs rounded-xl border bg-transparent" />
-            </div>
-            <button disabled={busy} className="w-full py-2 rounded-xl bg-[#234c74] text-white text-xs font-bold">Guardar Ítem</button>
-          </form>
-          <div className="lg:col-span-2 space-y-2">
-            {inventarioLab.map((item) => {
-              const pol = calcularPoliticaStock(item, movimientosInv);
-              return (
-                <div key={item.id} className="bg-white dark:bg-slate-900 border rounded-2xl p-3 text-xs flex justify-between">
-                  <span><b>{item.descripcion || item.nombre}</b> · Disponible: <b>{pol.stockDisponible}</b> (Demo: {item.stockEnDemo || 0})</span>
-                  <span className="text-slate-500">Reorden: {pol.puntoReorden} · Sugerido compra: {pol.cantidadSugeridaCompra}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        <ErpDataTable
+          rows={inventarioLab.map((item) => ({ ...item, pol: calcularPoliticaStock(item, movimientosInv) }))}
+          emptyIcon={Package}
+          emptyTitle="Sin ítems en inventario"
+          columns={[
+            { key: 'descripcion', label: 'Ítem', render: (i) => <span className="font-semibold">{i.descripcion || i.nombre}</span> },
+            { key: 'disponible', label: 'Disponible', align: 'right', render: (i) => i.pol.stockDisponible },
+            { key: 'demo', label: 'En Demo', align: 'right', render: (i) => i.stockEnDemo || 0 },
+            { key: 'reorden', label: 'Punto Reorden', align: 'right', render: (i) => i.pol.puntoReorden },
+            { key: 'sugerido', label: 'Sugerido Compra', align: 'right', render: (i) => i.pol.cantidadSugeridaCompra },
+          ]}
+        />
       )}
 
       {tab === 'proveedores' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <form onSubmit={(e) => { e.preventDefault(); saveProveedorErp(provForm).then(() => notify('ok', 'Proveedor guardado.')); }} className="bg-white dark:bg-slate-900 border rounded-2xl p-4 space-y-2.5 h-fit">
-            <h2 className="text-sm font-extrabold">Proveedor / Laboratorio EX-02</h2>
-            <input value={provForm.razonSocial} onChange={(e) => setProvForm({ ...provForm, razonSocial: e.target.value })} placeholder="Razón Social" className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent" required />
-            <input type="date" value={provForm.acreditacionVigenciaHasta} onChange={(e) => setProvForm({ ...provForm, acreditacionVigenciaHasta: e.target.value })} className="w-full px-3 py-2 text-xs rounded-xl border bg-transparent" />
-            <button disabled={busy} className="w-full py-2 rounded-xl bg-[#234c74] text-white text-xs font-bold">Guardar Proveedor</button>
-          </form>
-          <div className="lg:col-span-2 space-y-2">
-            {proveedores.map((p) => (
-              <div key={p.id} className="bg-white dark:bg-slate-900 border rounded-2xl p-3 text-xs flex justify-between">
-                <span><b>{p.razonSocial}</b> · {p.nivelAcreditacion} · Pago: {p.condicionPagoProveedor}</span>
-                <span>ONAC hasta: {p.acreditacionVigenciaHasta || 'N/A'}</span>
-              </div>
-            ))}
-          </div>
-        </div>
+        <ErpDataTable
+          rows={proveedores}
+          emptyIcon={Truck}
+          emptyTitle="Sin proveedores registrados"
+          columns={[
+            { key: 'razonSocial', label: 'Razón Social', render: (p) => <span className="font-semibold">{p.razonSocial}</span> },
+            { key: 'nivelAcreditacion', label: 'Acreditación', render: (p) => ACRED_LABELS[p.nivelAcreditacion] || p.nivelAcreditacion },
+            { key: 'acreditacionVigenciaHasta', label: 'Vigencia ONAC', render: (p) => <span className="font-data">{p.acreditacionVigenciaHasta || 'N/A'}</span> },
+          ]}
+        />
       )}
 
       {tab === 'ambiente' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <form onSubmit={(e) => { e.preventDefault(); saveTemperaturaLab(tempForm, user.id).then(() => notify('ok', 'Lectura ambiental guardada.')); }} className="bg-white dark:bg-slate-900 border rounded-2xl p-4 space-y-2.5 h-fit">
-            <h2 className="text-sm font-extrabold">Registro Temperatura / HR</h2>
-            <div className="grid grid-cols-2 gap-2">
-              <input type="number" step="0.1" value={tempForm.temperaturaC} onChange={(e) => setTempForm({ ...tempForm, temperaturaC: Number(e.target.value) })} className="px-3 py-2 text-xs rounded-xl border bg-transparent" />
-              <input type="number" step="0.1" value={tempForm.humedadRelativaPct} onChange={(e) => setTempForm({ ...tempForm, humedadRelativaPct: Number(e.target.value) })} className="px-3 py-2 text-xs rounded-xl border bg-transparent" />
-            </div>
-            <button disabled={busy} className="w-full py-2 rounded-xl bg-[#234c74] text-white text-xs font-bold">Registrar Lectura</button>
-          </form>
-          <div className="lg:col-span-2 space-y-2">
-            {temperaturaLab.map((t) => (
-              <div key={t.id} className="bg-white dark:bg-slate-900 border rounded-2xl p-3 text-xs flex justify-between">
-                <span><b>{t.area}</b> · {t.temperaturaC}°C · {t.humedadRelativaPct ?? t.humedadPct}% HR</span>
-                <span className="text-slate-500">{t.createdAt}</span>
-              </div>
-            ))}
-          </div>
-        </div>
+        <ErpDataTable
+          rows={temperaturaLab}
+          emptyIcon={Thermometer}
+          emptyTitle="Sin lecturas ambientales"
+          columns={[
+            { key: 'area', label: 'Área', render: (t) => <span className="font-semibold">{t.area}</span> },
+            { key: 'temperaturaC', label: 'Temperatura', align: 'right', render: (t) => `${t.temperaturaC} °C` },
+            { key: 'humedad', label: 'Humedad Relativa', align: 'right', render: (t) => `${t.humedadRelativaPct ?? t.humedadPct} %` },
+            { key: 'createdAt', label: 'Fecha', render: (t) => <span className="font-data text-slate-500">{String(t.createdAt || '').slice(0, 16)}</span> },
+          ]}
+        />
       )}
 
-      <ModuleProcessGuide guide={ERP_MODULE_GUIDES.laboratorio} />
+      <ErpDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} title={ctaLabel}>
+        {tab === 'equipos' && (
+          <form onSubmit={handleSaveEquipo} className="space-y-3">
+            <ErpField label="Orden de Servicio" required>
+              <select value={eqForm.osId} onChange={(e) => setEqForm({ ...eqForm, osId: e.target.value })} className="input-precision w-full" required>
+                <option value="">Seleccionar orden...</option>
+                {ordenes.map((o) => <option key={o.id} value={o.id}>{o.consecutivoOS} · {o.clienteNombre}</option>)}
+              </select>
+            </ErpField>
+            <ErpField label="Nombre del equipo" required><input value={eqForm.equipo} onChange={(e) => setEqForm({ ...eqForm, equipo: e.target.value })} className="input-precision w-full" required /></ErpField>
+            <div className="grid grid-cols-2 gap-2">
+              <ErpField label="Serial"><input value={eqForm.serial} onChange={(e) => setEqForm({ ...eqForm, serial: e.target.value })} className="input-precision w-full" /></ErpField>
+              <ErpField label="Código interno"><input value={eqForm.codigoInterno} onChange={(e) => setEqForm({ ...eqForm, codigoInterno: e.target.value })} className="input-precision w-full" /></ErpField>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <ErpField label="ID Instrumento Cliente (sync)">
+                <input value={eqForm.instrumentId} onChange={(e) => setEqForm({ ...eqForm, instrumentId: e.target.value })} placeholder="Opcional (sincronía Fase 1)" className="input-precision w-full font-data" />
+              </ErpField>
+              <ErpField label="Conformidad">
+                <select value={eqForm.resultadoConformidad} onChange={(e) => setEqForm({ ...eqForm, resultadoConformidad: e.target.value })} className="input-precision w-full">
+                  <option value="Conforme">Conforme</option>
+                  <option value="No Conforme">No Conforme</option>
+                </select>
+              </ErpField>
+            </div>
+            <ErpField label="Accesorios recibidos"><input value={eqForm.accesorios} onChange={(e) => setEqForm({ ...eqForm, accesorios: e.target.value })} className="input-precision w-full" /></ErpField>
+            <button disabled={busy} className="w-full h-9 rounded-lg bg-[#234c74] text-white text-xs font-semibold">Registrar Equipo</button>
+          </form>
+        )}
+        {tab === 'logistica' && (
+          <form onSubmit={handleCreateRemision} className="space-y-3">
+            <ErpField label="Tipo de movimiento">
+              <select value={remForm.tipo} onChange={(e) => setRemForm({ ...remForm, tipo: e.target.value })} className="input-precision w-full">
+                {Object.entries(REMISION_LABELS)
+                  .filter(([k]) => user?.rol !== 'mjm_apoyo' || ['despacho_muestra_demo', 'retorno_muestra_demo', 'despacho_venta', 'salida_mantenimiento'].includes(k))
+                  .map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
+              </select>
+            </ErpField>
+            <ErpField label="Orden asociada">
+              <select value={remForm.osId} onChange={(e) => setRemForm({ ...remForm, osId: e.target.value })} className="input-precision w-full">
+                <option value="">Opcional...</option>
+                {ordenes.map((o) => <option key={o.id} value={o.id}>{o.consecutivoOS} · {o.clienteNombre}</option>)}
+              </select>
+            </ErpField>
+            <ErpField label="Cliente / Destinatario"><input value={remForm.clienteNombre} onChange={(e) => setRemForm({ ...remForm, clienteNombre: e.target.value })} className="input-precision w-full" /></ErpField>
+            {['despacho_muestra_demo', 'retorno_muestra_demo', 'despacho_venta'].includes(remForm.tipo) && (
+              <div className="grid grid-cols-2 gap-2">
+                <ErpField label="Ítem vitrina">
+                  <select value={remForm.inventarioItemId} onChange={(e) => setRemForm({ ...remForm, inventarioItemId: e.target.value })} className="input-precision w-full">
+                    <option value="">Seleccionar...</option>
+                    {inventarioLab.map((i) => <option key={i.id} value={i.id}>{i.descripcion || i.nombre}</option>)}
+                  </select>
+                </ErpField>
+                <ErpField label="Cantidad"><input type="number" min="1" value={remForm.cantidad} onChange={(e) => setRemForm({ ...remForm, cantidad: Number(e.target.value) })} className="input-precision w-full font-data" /></ErpField>
+              </div>
+            )}
+            <ErpField label="Evidencia fotográfica / PDF"><input type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(e) => setRemFiles(Array.from(e.target.files || []))} className="text-xs" /></ErpField>
+            <button disabled={busy} className="w-full h-9 rounded-lg bg-[#234c74] text-white text-xs font-semibold">Emitir Remisión</button>
+          </form>
+        )}
+        {tab === 'inventario' && (
+          <form onSubmit={(e) => { e.preventDefault(); setBusy(true); saveInventarioLabItem(invForm).then(() => { setDrawerOpen(false); notify('ok', 'Ítem guardado.'); }).catch((err) => notify('err', err.message)).finally(() => setBusy(false)); }} className="space-y-3">
+            <ErpField label="Descripción" required><input value={invForm.descripcion} onChange={(e) => setInvForm({ ...invForm, descripcion: e.target.value })} className="input-precision w-full" required /></ErpField>
+            <div className="grid grid-cols-2 gap-2">
+              <ErpField label="Stock actual"><input type="number" min="0" value={invForm.stockActual} onChange={(e) => setInvForm({ ...invForm, stockActual: Number(e.target.value) })} className="input-precision w-full font-data" /></ErpField>
+              <ErpField label="Stock mínimo"><input type="number" min="0" value={invForm.stockMinimoSeguridad} onChange={(e) => setInvForm({ ...invForm, stockMinimoSeguridad: Number(e.target.value) })} className="input-precision w-full font-data" /></ErpField>
+            </div>
+            <button disabled={busy} className="w-full h-9 rounded-lg bg-[#234c74] text-white text-xs font-semibold">Guardar Ítem</button>
+          </form>
+        )}
+        {tab === 'proveedores' && (
+          <form onSubmit={(e) => { e.preventDefault(); setBusy(true); saveProveedorErp(provForm).then(() => { setDrawerOpen(false); notify('ok', 'Proveedor guardado.'); }).catch((err) => notify('err', err.message)).finally(() => setBusy(false)); }} className="space-y-3">
+            <ErpField label="Razón Social" required><input value={provForm.razonSocial} onChange={(e) => setProvForm({ ...provForm, razonSocial: e.target.value })} className="input-precision w-full" required /></ErpField>
+            <ErpField label="Vigencia Acreditación"><input type="date" value={provForm.acreditacionVigenciaHasta} onChange={(e) => setProvForm({ ...provForm, acreditacionVigenciaHasta: e.target.value })} className="input-precision w-full" /></ErpField>
+            <button disabled={busy} className="w-full h-9 rounded-lg bg-[#234c74] text-white text-xs font-semibold">Guardar Proveedor</button>
+          </form>
+        )}
+        {tab === 'ambiente' && (
+          <form onSubmit={(e) => { e.preventDefault(); setBusy(true); saveTemperaturaLab(tempForm, user.id).then(() => { setDrawerOpen(false); notify('ok', 'Lectura guardada.'); }).catch((err) => notify('err', err.message)).finally(() => setBusy(false)); }} className="space-y-3">
+            <div className="grid grid-cols-2 gap-2">
+              <ErpField label="Temperatura (°C)"><input type="number" step="0.1" value={tempForm.temperaturaC} onChange={(e) => setTempForm({ ...tempForm, temperaturaC: Number(e.target.value) })} className="input-precision w-full font-data" /></ErpField>
+              <ErpField label="Humedad Relativa (%)"><input type="number" step="0.1" value={tempForm.humedadRelativaPct} onChange={(e) => setTempForm({ ...tempForm, humedadRelativaPct: Number(e.target.value) })} className="input-precision w-full font-data" /></ErpField>
+            </div>
+            <button disabled={busy} className="w-full h-9 rounded-lg bg-[#234c74] text-white text-xs font-semibold">Registrar Lectura</button>
+          </form>
+        )}
+      </ErpDrawer>
     </div>
   );
 }

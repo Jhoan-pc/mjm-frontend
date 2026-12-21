@@ -77,10 +77,16 @@ const PrivateRoute = ({ children }) => {
 
 export const FeatureRoute = ({ feature, anyOf, children }) => {
   const tenant = useAuthStore((state) => state.tenant);
+  const user = useAuthStore((state) => state.user);
+  const isSuperAdmin = useAuthStore((state) => state.isSuperAdmin);
   const features = tenant?.features || {};
-  const allowed = Array.isArray(anyOf) && anyOf.length > 0
+  const isMjmInShadow =
+    feature === 'erp_mjm' &&
+    tenant?.estadoSuscripcion === 'gestion_interna_mjm' &&
+    (isSuperAdmin || user?.tenantId === 'mjm-interno');
+  const allowed = isMjmInShadow || (Array.isArray(anyOf) && anyOf.length > 0
     ? anyOf.some((key) => features[key] === true)
-    : Boolean(feature && features[feature] === true);
+    : Boolean(feature && features[feature] === true));
 
   return allowed ? children : <Navigate to="/dashboard" replace />;
 };
@@ -101,7 +107,7 @@ function AppRoutes() {
           severity: 'ERROR',
           source: 'CLIENT_BOUNDARY',
           routeOrComponent: window.location.pathname,
-          tenantId: t?.id || user?.tenantId || null,
+          tenantId: t?.estadoSuscripcion === 'gestion_interna_mjm' ? (user?.tenantId || null) : (t?.id || user?.tenantId || null),
           userIdOrStation: user?.id || null,
           rol: user?.rol || null,
         },
@@ -116,7 +122,7 @@ function AppRoutes() {
           severity: 'ERROR',
           source: 'CLIENT_BOUNDARY',
           routeOrComponent: window.location.pathname,
-          tenantId: t?.id || user?.tenantId || null,
+          tenantId: t?.estadoSuscripcion === 'gestion_interna_mjm' ? (user?.tenantId || null) : (t?.id || user?.tenantId || null),
           userIdOrStation: user?.id || null,
           rol: user?.rol || null,
         },

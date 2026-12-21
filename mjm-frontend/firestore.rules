@@ -390,8 +390,8 @@ service cloud.firestore {
             (isMjmAdmin() && (
               request.resource.data.estado == resource.data.estado ||
               (resource.data.estado == 'captada' && request.resource.data.estado == 'calificada') ||
-              (resource.data.estado == 'calificada' && request.resource.data.estado == 'cotizada' && request.resource.data.get('cotizacionId', '') != '') ||
-              (resource.data.estado == 'cotizada' && request.resource.data.estado == 'aceptada') ||
+              (resource.data.estado in ['captada', 'calificada'] && request.resource.data.estado == 'cotizada' && request.resource.data.get('cotizacionId', '') != '') ||
+              (resource.data.estado in ['calificada', 'cotizada'] && request.resource.data.estado == 'aceptada') ||
               (resource.data.estado in ['captada', 'calificada', 'cotizada'] && request.resource.data.estado == 'perdida' && request.resource.data.get('motivoCierrePerdida', '') != '')
             ))
           );
@@ -455,7 +455,7 @@ service cloud.firestore {
             isSuperAdmin() ||
             isMjmDireccion() ||
             (isMjmAdmin()
-              && onlyKeys(['estado', 'estadoPrevio', 'motivoBloqueo', 'bloqueadaDesdeAt', 'prioridad', 'responsableAsignadoUid', 'fechaCompromiso', 'ordenCompraCliente', 'cotizacionId', 'pendienteLegalizacionOC', 'items', 'subtotalOSCOP', 'descuentoOSCOP', 'baseNetaOSCOP', 'ivaOSCOP', 'totalOSCOP', 'costoPresupuestadoCOP', 'requierePagoPrevioEntrega', 'estadoPago', 'siigoFacturaNum', 'esUrgente', 'esSubcontratada', 'proveedorId', 'proveedorExternoNombre', 'condicionPagoProveedor', 'pagoProveedorEstado', 'certificadoExternoRecibido', 'patronesMjmIds', 'observaciones', 'updatedAt'])
+              && onlyKeys(['estado', 'estadoPrevio', 'motivoBloqueo', 'bloqueadaDesdeAt', 'prioridad', 'responsableAsignadoUid', 'fechaCompromiso', 'ordenCompraCliente', 'cotizacionId', 'pendienteLegalizacionOC', 'items', 'subtotalOSCOP', 'descuentoOSCOP', 'baseNetaOSCOP', 'ivaOSCOP', 'totalOSCOP', 'costoPresupuestadoCOP', 'requierePagoPrevioEntrega', 'estadoPago', 'siigoFacturaNum', 'loteSiigoId', 'esUrgente', 'esSubcontratada', 'proveedorId', 'proveedorExternoNombre', 'condicionPagoProveedor', 'pagoProveedorEstado', 'certificadoExternoRecibido', 'patronesMjmIds', 'observaciones', 'updatedAt'])
               && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['items', 'subtotalOSCOP', 'descuentoOSCOP', 'baseNetaOSCOP', 'ivaOSCOP', 'totalOSCOP', 'costoPresupuestadoCOP']) || resource.data.get('pendienteLegalizacionOC', false) == true)
               && (
                 isValidOsStandardTransition() ||
@@ -583,7 +583,10 @@ service cloud.firestore {
           && (
             isSuperAdmin() ||
             isMjmDireccion() ||
-            (isMjmAdmin() && request.resource.data.get('estado', '') != 'aprobado_cliente') ||
+            (isMjmAdmin() && (
+              request.resource.data.get('estado', '') != 'aprobado_cliente' ||
+              (resource.data.get('estado', '') == 'aprobado_cliente' && onlyKeys(['loteSiigoId', 'updatedAt']))
+            )) ||
             (isMjmContadora() && onlyKeys(['loteSiigoId', 'siigoFacturaNum', 'updatedAt'])) ||
             ((isMjmAsistente() || isMjmApoyo()) && onlyKeys(['estado', 'evidenciaUrl', 'updatedAt']) && request.resource.data.estado in ['pendiente', 'en_curso'])
           );
@@ -654,7 +657,11 @@ service cloud.firestore {
           );
         allow update: if tenantId == 'mjm-interno'
           && isReasonablePayload(80)
-          && (isSuperAdmin() || isMjmMando());
+          && (
+            isSuperAdmin() ||
+            isMjmMando() ||
+            (isMjmContadora() && onlyKeys(['sincronizadoSiigo', 'updatedAt']))
+          );
         allow delete: if isSuperAdmin() && tenantId == 'mjm-interno';
       }
 

@@ -362,3 +362,17 @@ test('Siigo M7.2: 32 columnas oficiales, Fecha DD/MM/AAAA, Descuento COP y Conta
   assert.equal(filasContado[0][29], 500000);
   assert.equal(filasContado[0][30], '');
 });
+
+test('Totales Cotización: preserva costo financiero credito_60 con o sin condicionesPago explícito', () => {
+  const items = [{ cantidad: 1, precioBaseCOP: 1000000, costoEstimadoCOP: 450000, lineaNegocio: 'calibracion' }];
+  const hoja = { costoTotalPresupuestadoCOP: 450000, plazoPagoDias: 60, margenObjetivoLineaPct: 45, margenMinimoLineaPct: 30 };
+
+  const conCond = calcularTotalesCotizacion({ items, descuentoPct: 10, ivaPct: 19, condicionesPago: 'credito_60', hojaCosteo: hoja });
+  assert.equal(conCond.baseNetaCOP, 900000);
+  assert.equal(conCond.costoFinancieroPlazoCOP, 27000);
+  assert.equal(conCond.margenEstimadoPct, 47);
+
+  const sinCond = calcularTotalesCotizacion({ items, descuentoPct: 10, ivaPct: 19, hojaCosteo: hoja });
+  assert.equal(sinCond.costoFinancieroPlazoCOP, 27000);
+  assert.equal(sinCond.margenEstimadoPct, 47);
+});

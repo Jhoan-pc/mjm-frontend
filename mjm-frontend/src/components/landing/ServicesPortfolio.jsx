@@ -752,7 +752,20 @@ const ServicesPortfolio = () => {
             </button>
 
             <div className="w-full max-w-6xl my-auto animate-in zoom-in-95 duration-300">
-              <PlatformVideoPlayer onDemoClick={() => setIsVideoModalOpen(false)} />
+              <PlatformVideoPlayer
+                onDemoClick={async () => {
+                  setIsVideoModalOpen(false);
+                  try {
+                    setIsLaunchingDemo(true);
+                    await loginDemo();
+                    navigate('/dashboard');
+                  } catch {
+                    navigate('/dashboard');
+                  } finally {
+                    setIsLaunchingDemo(false);
+                  }
+                }}
+              />
             </div>
           </div>
         )}
