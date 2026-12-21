@@ -89,7 +89,8 @@ export default function OfertaPublicaCliente() {
       <div className="max-w-3xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
           <div>
-            <p className="text-xs font-bold uppercase text-[#f7931b]">Asesorías Integrales MJM S.A.S.</p>
+            <p className="text-xs font-bold uppercase text-[#f7931b]">Asesorías Integrales MJM S.A.S. · NIT 901.428.256-5</p>
+            <p className="text-[11px] text-slate-500">proyectos@asesoriasmjm.com · Tel. (601) 2217890 - (57) 3159253952 · Bogotá - Colombia</p>
             <h1 className="text-xl font-extrabold text-[#234c74]">Oferta Comercial {oferta.consecutivo} (v{oferta.versionActual})</h1>
             <p className="text-xs text-slate-500">Cliente: {oferta.clienteNombre} · Validez: {oferta.validezDias} días · Pago: {oferta.condicionesPago}</p>
           </div>
@@ -135,6 +136,9 @@ export default function OfertaPublicaCliente() {
           {oferta.valorDescuentoCOP > 0 && <p>Descuento: <b>-${Number(oferta.valorDescuentoCOP).toLocaleString('es-CO')}</b></p>}
           <p>IVA ({oferta.ivaPct}%): <b>${Number(oferta.ivaCOP || 0).toLocaleString('es-CO')}</b></p>
           <p className="text-base font-extrabold text-[#234c74]">Total COP: ${Number(oferta.totalCOP || 0).toLocaleString('es-CO')}</p>
+          <p className="text-[11px] text-slate-500 pt-2 text-left">
+            Pertenecemos al Régimen Simple de Tributación (RST), por tanto no procede la aplicación de retenciones en la fuente e ICA, de acuerdo al artículo 911 del Estatuto Tributario colombiano. Cuenta bancaria: ahorros Bancolombia N° 67400000507.
+          </p>
         </div>
 
         {oferta.estado === 'enviada' && (

@@ -8,7 +8,13 @@ const nowIso = new Date().toISOString();
 export function buildSeedPayloads(isoTimestamp = new Date().toISOString()) {
   const tenantDoc = {
     nombre_empresa: 'Asesorías Integrales MJM S.A.S.',
-    nit: '900000000-0',
+    nit: '901.428.256-5',
+    regimenTributario: 'RST',
+    notaRegimenTributario: 'Pertenecemos al Régimen Simple de Tributación (RST), por tanto no procede la aplicación de retenciones en la fuente e ICA (Art. 911 ET).',
+    cuentaBancaria: 'Cuenta bancaria: ahorros Bancolombia N° 67400000507',
+    siigoPrefijoFactura: 'FV-3',
+    siigoPrefijoCotizacion: 'C-1',
+    siigoPrefijoRemision: 'F-MJM-002',
     estadoSuscripcion: 'activo_saas',
     suscripcion_activa: true,
     features: {
@@ -44,6 +50,15 @@ export function buildSeedPayloads(isoTimestamp = new Date().toISOString()) {
     suplenciaHastaEpochMs: null,
     margenesPorLinea: DEFAULT_MARGENES_POR_LINEA,
     margenMacroPisoRatio: 0.5,
+    siigoTipoComprobanteFactura: '',
+    siigoUltimoConsecutivoFactura: 1114,
+    siigoCodigoImpuestoIva: '',
+    siigoCentroCostoDefault: '',
+    siigoVendedorIdentificacion: '',
+    siigoFormasPagoMap: {
+      contado: '',
+      credito: '',
+    },
     simuladorDefaults: {
       extensionMesesRiesgoBaja: 24,
       extensionMesesRiesgoMedia: 18,

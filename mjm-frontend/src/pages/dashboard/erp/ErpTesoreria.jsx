@@ -6,6 +6,8 @@ import ModuleProcessGuide from '../../../components/erp/ModuleProcessGuide';
 import ProcessTooltip from '../../../components/erp/ProcessTooltip';
 import { ERP_MODULE_GUIDES, ERP_TOOLTIPS } from '../../../utils/erpGuides';
 import {
+  SIIGO_FACTURA_VENTA_HEADERS,
+  buildSiigoFacturaVentaFilas,
   cajaProyectadaVsReal,
   carteraVencidaCOP,
   calcularMargenRealOS,
@@ -30,7 +32,7 @@ function downloadCsv(filename, headers, rows) {
 
 export default function ErpTesoreria() {
   const { user } = useAuthStore();
-  const { movimientosCaja, ordenes, clientes, proveedores, hitosOs, gastosCampo, lotesSiigo } = useErpBootstrap();
+  const { movimientosCaja, ordenes, clientes, proveedores, hitosOs, gastosCampo, lotesSiigo, parametros } = useErpBootstrap();
   const [tab, setTab] = useState('caja');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
@@ -61,28 +63,41 @@ export default function ErpTesoreria() {
       nitProveedor: p.nit,
       filas: [[p.nit, p.razonSocial, '', '', '']],
     }));
-    const osDocs = (ordenes || []).map((o) => ({
-      ...o,
-      filas: (o.items?.length ? o.items : [{ descripcion: o.lineaNegocio, cantidad: 1, precioUnitarioCOP: o.totalOSCOP }]).map((it) => [
-        o.consecutivoOS,
-        o.clienteNombre,
-        it.codigoProductoSiigo || o.lineaNegocio,
-        it.descripcion,
-        it.cantidad,
-        it.precioUnitarioCOP,
-        o.totalOSCOP,
-      ]),
-    }));
-    const hitosDocs = (hitosOs || []).map((h) => ({
-      ...h,
-      filas: [[h.osId, h.titulo, h.porcentajeCobro, h.montoHitoCOP]],
-    }));
+    const clientesById = new Map((clientes || []).map((c) => [c.id, c]));
+    let consecutivoSeq = Number(parametros?.siigoUltimoConsecutivoFactura || 1114);
+    const osDocs = (ordenes || []).map((o) => {
+      consecutivoSeq += 1;
+      const numFac = o.siigoFacturaNum ? String(o.siigoFacturaNum).replace(/\D+/g, '') : String(consecutivoSeq);
+      return {
+        ...o,
+        filas: buildSiigoFacturaVentaFilas({
+          doc: o,
+          cliente: clientesById.get(o.clienteId) || null,
+          params: parametros || {},
+          consecutivoNum: numFac,
+          esHito: false,
+        }),
+      };
+    });
+    const hitosDocs = (hitosOs || []).map((h) => {
+      consecutivoSeq += 1;
+      return {
+        ...h,
+        filas: buildSiigoFacturaVentaFilas({
+          doc: h,
+          cliente: clientesById.get(h.clienteId) || null,
+          params: parametros || {},
+          consecutivoNum: String(consecutivoSeq),
+          esHito: true,
+        }),
+      };
+    });
     const gastoDocs = (gastosCampo || []).map((g) => ({
       ...g,
       filas: [[g.fechaGasto, g.categoria, g.descripcion, g.montoCOP, g.consecutivoOS]],
     }));
     return generarLotesSiigo({ clientes: cliDocs, proveedores: provDocs, ordenes: osDocs, hitos: hitosDocs, gastos: gastoDocs });
-  }, [clientes, proveedores, ordenes, hitosOs, gastosCampo]);
+  }, [clientes, proveedores, ordenes, hitosOs, gastosCampo, parametros]);
 
   const notify = (type, text) => {
     setMsg({ type, text });
@@ -243,12 +258,12 @@ export default function ErpTesoreria() {
       {tab === 'siigo' && (
         <div className="space-y-3">
           <div className="p-3 rounded-xl bg-amber-500/10 text-amber-700 dark:text-amber-400 text-xs font-bold">
-            Borrador CSV Siigo Nube (máx. 500 filas por lote sin partir facturas). Columnas sujetas a validación final con las 3 plantillas .xlsx de Contadora.
+            Archivo 2 (Facturas Venta) homologado a las 32 columnas oficiales de Siigo Nube (máx. 500 filas por lote sin partir facturas). Archivos 1 y 3 permanecen en borrador hasta recibir sus .xlsx de Contadora.
           </div>
           {[
-            { key: 'terceros', label: 'Archivo 1 · Terceros', res: siigoPreview.terceros, headers: ['NIT', 'Razón Social', 'Dirección', 'Correo', 'Responsabilidad'] },
-            { key: 'facturas_venta', label: 'Archivo 2 · Facturas Venta', res: siigoPreview.facturas_venta, headers: ['OS', 'Cliente', 'Código', 'Descripción', 'Cant', 'VrUnit', 'Total'] },
-            { key: 'gastos_comprobante', label: 'Archivo 3 · Gastos', res: siigoPreview.gastos_comprobante, headers: ['Fecha', 'Categoría', 'Descripción', 'Valor', 'OS'] },
+            { key: 'terceros', label: 'Archivo 1 · Terceros (Borrador)', res: siigoPreview.terceros, headers: ['NIT', 'Razón Social', 'Dirección', 'Correo', 'Responsabilidad'] },
+            { key: 'facturas_venta', label: 'Archivo 2 · Facturas Venta (32 cols Siigo)', res: siigoPreview.facturas_venta, headers: SIIGO_FACTURA_VENTA_HEADERS },
+            { key: 'gastos_comprobante', label: 'Archivo 3 · Gastos (Borrador)', res: siigoPreview.gastos_comprobante, headers: ['Fecha', 'Categoría', 'Descripción', 'Valor', 'OS'] },
           ].map((sec) => (
             <div key={sec.key} className="bg-white dark:bg-slate-900 border rounded-2xl p-4 text-xs space-y-2">
               <div className="flex items-center justify-between">

@@ -701,6 +701,129 @@ export function particionarLotesSiigo(documentos = [], maxFilas = 500) {
   return { ok: true, error: null, lotes };
 }
 
+export const SIIGO_FACTURA_VENTA_HEADERS = [
+  'Tipo de comprobante',
+  'Consecutivo',
+  'Identificación tercero',
+  'Sucursal',
+  'Código centro/subcentro de costos',
+  'Fecha de elaboración  ',
+  'Sigla Moneda',
+  'Tasa de cambio',
+  'Nombre contacto',
+  'Email Contacto',
+  'Orden de compra',
+  'Orden de entrega',
+  'Fecha orden de entrega',
+  'Código producto',
+  'Descripción producto',
+  'Identificación vendedor',
+  'Código de Bodega',
+  'Cantidad producto',
+  'Valor unitario',
+  'Valor Descuento',
+  'Base AIU',
+  'Identificación ingreso para terceros',
+  'Código impuesto cargo',
+  'Código impuesto cargo dos',
+  'Código impuesto retención',
+  'Código ReteICA',
+  'Código ReteIVA',
+  'Método de pago',
+  'Código forma de pago',
+  'Valor Forma de Pago',
+  'Fecha Vencimiento',
+  'Observaciones',
+];
+
+export function formatFechaSiigo(isoOrDate, addDays = 0) {
+  const baseMs = isoOrDate ? Date.parse(String(isoOrDate).slice(0, 10) + 'T12:00:00Z') : Date.now();
+  const safeMs = Number.isFinite(baseMs) ? baseMs + Number(addDays || 0) * 86400000 : Date.now();
+  const d = new Date(safeMs);
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const yyyy = d.getUTCFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+/**
+ * Construye filas homologadas a la plantilla oficial de 32 columnas (A:AF) de Siigo Nube.
+ */
+export function buildSiigoFacturaVentaFilas({ doc = {}, cliente = null, params = {}, consecutivoNum = '', esHito = false } = {}) {
+  const fechaBaseIso = String(doc.fechaLiberacion || doc.updatedAt || doc.createdAt || new Date().toISOString()).slice(0, 10);
+  const fechaElab = formatFechaSiigo(fechaBaseIso, 0);
+  const fechaEntrega = doc.fechaLiberacion ? formatFechaSiigo(doc.fechaLiberacion, 0) : '';
+  const nitTercero = cleanTaxId(cliente?.nit || doc.clienteNit || '');
+  const plazoDias = Number(doc.plazoPagoDias || 0);
+  const esCredito = plazoDias > 0 || String(doc.condicionesPago || '').startsWith('credito');
+  const metodoPago = esCredito ? 'Crédito' : 'Contado';
+  const fechaVencimiento = esCredito ? formatFechaSiigo(fechaBaseIso, plazoDias > 0 ? plazoDias : 30) : '';
+  const codigoFormaPago = esCredito
+    ? String(params?.siigoFormasPagoMap?.credito || '')
+    : String(params?.siigoFormasPagoMap?.contado || '');
+
+  const rawItems = esHito
+    ? [{ descripcion: doc.titulo || `Hito ${doc.consecutivoOS || doc.osId || ''}`, cantidad: 1, precioUnitarioCOP: Number(doc.montoHitoCOP) || 0, codigoProductoSiigo: doc.codigoProductoSiigo || '' }]
+    : Array.isArray(doc.items) && doc.items.length > 0
+      ? doc.items
+      : [{ descripcion: doc.lineaNegocio || 'Servicio metrológico', cantidad: 1, precioUnitarioCOP: Number(doc.subtotalOSCOP ?? doc.totalOSCOP) || 0, codigoProductoSiigo: '' }];
+
+  const totalDocCOP = Number(esHito ? doc.montoHitoCOP : doc.totalOSCOP) || 0;
+  const descuentoTotalCOP = Math.max(0, Math.round(Number(doc.descuentoOSCOP || 0)));
+  const sumaSubtotales = rawItems.reduce((acc, it) => acc + (Number(it.cantidad) || 1) * (Number(it.precioUnitarioCOP) || 0), 0);
+  let descuentoAsignado = 0;
+
+  return rawItems.map((it, idx) => {
+    const cant = Number(it.cantidad) || 1;
+    const vrUnit = Number(it.precioUnitarioCOP) || 0;
+    const lineSub = cant * vrUnit;
+    let descLinea = Number(it.valorDescuentoCOP || 0);
+    if (descLinea === 0 && descuentoTotalCOP > 0 && sumaSubtotales > 0) {
+      if (idx === rawItems.length - 1) {
+        descLinea = Math.max(0, descuentoTotalCOP - descuentoAsignado);
+      } else {
+        descLinea = Math.round((descuentoTotalCOP * lineSub) / sumaSubtotales);
+        descuentoAsignado += descLinea;
+      }
+    }
+
+    return [
+      String(params?.siigoTipoComprobanteFactura || ''),
+      String(consecutivoNum ?? ''),
+      nitTercero,
+      String(cliente?.sucursalSiigo || ''),
+      String(params?.siigoCentroCostoDefault || ''),
+      fechaElab,
+      'COP',
+      '',
+      String(cliente?.contactoPrincipal || doc.clienteNombre || ''),
+      String(cliente?.correoFacturacion || cliente?.email || ''),
+      String(doc.ordenCompraCliente || '').slice(0, 40),
+      String(doc.consecutivoOS || doc.osId || '').slice(0, 40),
+      fechaEntrega,
+      String(it.codigoProductoSiigo || ''),
+      String(it.descripcion || doc.lineaNegocio || '').slice(0, 500),
+      String(params?.siigoVendedorIdentificacion || ''),
+      '',
+      cant,
+      vrUnit,
+      descLinea,
+      '',
+      '',
+      Number(doc.ivaOSCOP || 0) > 0 || !esHito ? String(params?.siigoCodigoImpuestoIva || '') : '',
+      '',
+      '',
+      '',
+      '',
+      metodoPago,
+      codigoFormaPago,
+      idx === 0 ? totalDocCOP : '',
+      fechaVencimiento,
+      String(doc.consecutivoOS ? `OS ${doc.consecutivoOS}` : doc.osId || ''),
+    ];
+  });
+}
+
 /**
  * Selecciona documentos elegibles (§3.1.10) y genera lotes partitionados <= 500 filas para Siigo Nube.
  */

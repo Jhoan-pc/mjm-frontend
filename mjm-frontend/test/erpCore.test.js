@@ -17,6 +17,8 @@ import {
   calcularPoliticaStock,
   calcularCycleTimeNeto,
   evaluarPulsoComercial,
+  SIIGO_FACTURA_VENTA_HEADERS,
+  buildSiigoFacturaVentaFilas,
   particionarLotesSiigo,
   generarLotesSiigo,
   conversionYTiempoRespuesta,
@@ -305,4 +307,58 @@ test('Pulso Comercial & Watchdog Operativo determinista', () => {
     contexto: { patrones: [] },
   });
   assert.deepEqual(libFaltante, { allowed: false, reason: 'PATRON_PROPIO_NO_ENCONTRADO' });
+});
+
+test('Siigo M7.2: 32 columnas oficiales, Fecha DD/MM/AAAA, Descuento COP y Contado vs Crédito', () => {
+  assert.equal(SIIGO_FACTURA_VENTA_HEADERS.length, 32);
+  assert.equal(SIIGO_FACTURA_VENTA_HEADERS[5], 'Fecha de elaboración  ');
+
+  const cliente = { nit: '900.451.379-5', contactoPrincipal: 'Ana Ruiz', correoFacturacion: 'facturas@levare.co' };
+  const params = { siigoTipoComprobanteFactura: '3', siigoCodigoImpuestoIva: '19', siigoFormasPagoMap: { contado: '1', credito: '2' } };
+
+  const filasCredito = buildSiigoFacturaVentaFilas({
+    doc: {
+      consecutivoOS: 'OS-2026-0010',
+      fechaLiberacion: '2026-12-10T15:00:00Z',
+      plazoPagoDias: 30,
+      condicionesPago: 'credito_30',
+      descuentoOSCOP: 10000,
+      ivaOSCOP: 57000,
+      totalOSCOP: 347000,
+      ordenCompraCliente: 'OCS-602',
+      items: [
+        { codigoProductoSiigo: 'CAL-01', descripcion: 'Calibración Fluke', cantidad: 1, precioUnitarioCOP: 200000 },
+        { codigoProductoSiigo: 'MAN-01', descripcion: 'Mantenimiento', cantidad: 1, precioUnitarioCOP: 100000 },
+      ],
+    },
+    cliente,
+    params,
+    consecutivoNum: '1115',
+  });
+  assert.equal(filasCredito.length, 2);
+  assert.equal(filasCredito[0].length, 32);
+  assert.equal(filasCredito[0][0], '3');
+  assert.equal(filasCredito[0][1], '1115');
+  assert.equal(filasCredito[0][2], '900451379');
+  assert.equal(filasCredito[0][5], '10/12/2026');
+  assert.equal(filasCredito[0][19] + filasCredito[1][19], 10000);
+  assert.equal(filasCredito[0][27], 'Crédito');
+  assert.equal(filasCredito[0][28], '2');
+  assert.equal(filasCredito[0][29], 347000);
+  assert.equal(filasCredito[1][29], '');
+  assert.equal(filasCredito[0][30], '09/01/2027');
+
+  const filasContado = buildSiigoFacturaVentaFilas({
+    doc: { osId: 'os-1', consecutivoOS: 'OS-2026-0011', titulo: 'Hito 1', montoHitoCOP: 500000, fechaLiberacion: '2026-12-10T15:00:00Z', plazoPagoDias: 0 },
+    cliente,
+    params,
+    consecutivoNum: '1116',
+    esHito: true,
+  });
+  assert.equal(filasContado.length, 1);
+  assert.equal(filasContado[0].length, 32);
+  assert.equal(filasContado[0][27], 'Contado');
+  assert.equal(filasContado[0][28], '1');
+  assert.equal(filasContado[0][29], 500000);
+  assert.equal(filasContado[0][30], '');
 });
