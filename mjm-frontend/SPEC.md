@@ -461,9 +461,9 @@ interface PrestamoActivo {
 | :--- | :--- | :---: |
 | `REF-SUITE-GESTION-METROLOGICA-ISO10012` | Motor `metrologyCore.js`, carta Shewhart, confirmación IA PDF | 🟢 Ensamblada |
 | `REF-MULTITENANT-INGRESO-Y-AISLAMIENTO` | `tenants/{tenantId}/...`, `authStore.switchTenant`, cuarentena `sandboxdemo` | 🟢 Ensamblada (Endurecer `RED-04`, `RED-14`) |
-| `REF-PDF-GOLDEN-PRINT-MEMBRETE` | `HojaDeVidaPrint.jsx` y `BIComando` PDF Letter Portrait | 🟡 Unificar con `PrintableHV.jsx` (`RED-22`) |
-| `REF-AI-EVALS-GOLDEN-DATASET-HARNESS` | Suite `npm test` (`metrology`, `panol`, `biComando` — 31/31) | 🟡 Integrar las 8 suites standalone (`RED-24`) |
-| `REF-TELEMETRIA-SENTRY-FORENSE-GEMBA` | Caja Negra de errores en producción (`ErrorBoundary` + listeners) | 🔴 **Pendiente (Compuerta 4)** |
+| `REF-PDF-GOLDEN-PRINT-MEMBRETE` | `HojaDeVidaPrint.jsx` y `BIComando` PDF Letter Portrait | 🟢 Ensamblada (`PrintableHV.jsx` podado) |
+| `REF-AI-EVALS-GOLDEN-DATASET-HARNESS` | Suite `npm test` (8 suites — `53/53` PASS) | 🟢 Ensamblada |
+| `REF-TELEMETRIA-SENTRY-FORENSE-GEMBA` | Caja Negra de errores en producción (`GembaErrorBoundary.jsx` + `gembaBlackBox.js` + listeners) | 🟢 Ensamblada |
 | `REF-CICD-GITHUB-ACTIONS-GATEKEEPER` | Gatekeeper automático pre-merge (`tsc` + `npm test` + `vite build`) | 🔴 Pendiente |
 
 ### Golden Cases Canónicos (Compuerta 1)

@@ -18,7 +18,6 @@ import RoleRoute from './components/RoleRoute';
 import GembaErrorBoundary from './components/GembaErrorBoundary';
 import { reportGembaError } from './utils/gembaBlackBox';
 import { ERP_NAV_CONFIG } from './utils/erpNav';
-const ErpModuleShell = lazy(() => import('./pages/dashboard/erp/ErpModuleShell'));
 const ErpBuzonGerencia = lazy(() => import('./pages/dashboard/erp/ErpBuzonGerencia'));
 const ErpComercial = lazy(() => import('./pages/dashboard/erp/ErpComercial'));
 const ErpCatalogo = lazy(() => import('./pages/dashboard/erp/ErpCatalogo'));
@@ -199,13 +198,14 @@ function AppRoutes() {
                   element={
                     <FeatureRoute feature="erp_mjm">
                       <RoleRoute allowedRoles={mod.roles} allowSuplenteGerente={Boolean(mod.allowSuplente)}>
-                        {ActiveView ? <ActiveView /> : <ErpModuleShell moduleKey={mod.key} title={mod.label} hito="Hito 3–5" />}
+                        {ActiveView ? <ActiveView /> : <Navigate to="/dashboard" replace />}
                       </RoleRoute>
                     </FeatureRoute>
                   }
                 />
               );
             })}
+            <Route path="erp/cronograma" element={<Navigate to="/dashboard/erp/cronograma-global" replace />} />
           </Route>
 
           {/* Portales Públicos (Hito 2 & Hito 3) */}
